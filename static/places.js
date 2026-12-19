@@ -167,7 +167,14 @@
   clearTimeout(pollTimer); scan = null;
   GridMap.revision++; GridMap.markers.forEach(m => { m.map = null; }); GridMap.markers = [];
   const b = state?.businesses.find(x => x.id === sel.value);
-  if (GridMap.map && b) { GridMap.map.setCenter({ lat: b.lat, lng: b.lng }); GridMap.map.setZoom(12); }
+  if (GridMap.map && b) {
+   GridMap.map.setCenter({ lat: b.lat, lng: b.lng }); GridMap.map.setZoom(12);
+   if (google.maps.marker?.AdvancedMarkerElement) { // target sign at the business; the next scan's render() removes it
+    const pin = document.createElement('div'); pin.textContent = '◎'; pin.title = b.name;
+    pin.style.cssText = 'width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:#0d0e0f;color:#ff6a3d;font-size:24px;line-height:1;border:3px solid #fff;box-shadow:0 6px 14px rgba(13,14,15,.35)';
+    GridMap.markers.push(new google.maps.marker.AdvancedMarkerElement({ map: GridMap.map, position: { lat: b.lat, lng: b.lng }, content: pin, title: b.name }));
+   }
+  }
   ['average', 'top3', 'found', 'coverage'].forEach(id => { $(id).textContent = '—'; });
   $('found-note').textContent = 'Visibility across your search area'; $('coverage-note').textContent = 'Distance between outer grid points';
   $('map-title').textContent = 'Ranking heatmap'; $('map-subtitle').textContent = ''; $('scan-label').textContent = '';
