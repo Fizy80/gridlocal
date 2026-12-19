@@ -152,6 +152,23 @@
  };
 
  $('business-dialog').addEventListener('close', () => { window.addedFromSelect = false; });
+ // "＋ Add a business…" entry at the bottom of the Business dropdown on the scan form.
+ const sel = $('business-select'); let lastReal = '';
+ const ensureAdd = () => {
+  if (sel.querySelector('option[data-add]')) return;
+  const o = document.createElement('option'); o.value = ''; o.dataset.add = '1'; o.textContent = '＋ Add a business…'; sel.append(o);
+ };
+ new MutationObserver(ensureAdd).observe(sel, { childList: true }); ensureAdd();
+ const remember = () => { if (sel.value) lastReal = sel.value; };
+ ['mousedown', 'focus', 'keydown'].forEach(ev => sel.addEventListener(ev, remember));
+ sel.addEventListener('change', e => {
+  if (!sel.selectedOptions[0]?.dataset.add) { remember(); return; }
+  e.stopImmediatePropagation();
+  const back = [...sel.options].find(o => o.value && o.value === lastReal) || [...sel.options].find(o => o.value);
+  sel.value = back ? back.value : '';
+  window.addedFromSelect = true; window.openBusinessDialog();
+ }, true);
+
  window.openBusinessDialog = () => {
   reset(); $('business-dialog').showModal(); nameIn.focus();
   places().catch(err => say(friendly(err), 'err')); // warm up Google Maps and surface key problems early
