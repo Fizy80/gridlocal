@@ -468,6 +468,12 @@ def handle_get(handler, c, account, path):
         return handler.respond({'platforms': platform_status(handler, c), 'admin': bool(_server(handler).is_admin(account['email']))})
     if path == '/api/usage-limit':
         return handler.respond(usage_limit(handler, c, account))
+    if path == '/api/affiliate':
+        return handler.respond(affiliate_me(handler, c, account))
+    if path == '/api/admin/affiliates':
+        if not _server(handler).is_admin(account['email']):
+            return handler.respond({'error': 'Admins only.'}, 403)
+        return handler.respond(admin_affiliates(handler, c))
     if path == '/api/admin/customers':
         if not _server(handler).is_admin(account['email']):
             return handler.respond({'error': 'Admins only.'}, 403)
@@ -536,6 +542,12 @@ def handle_post(handler, c, account, aid, path, data):
     m = re.match(r'^/api/scans/([0-9a-f]{32})/retry$', path)
     if m:
         return retry_failed_points(handler, c, account, aid, m.group(1))
+    if path == '/api/affiliate/apply':
+        return affiliate_apply(handler, c, account, aid, data)
+    if path == '/api/admin/affiliates/status':
+        if not _server(handler).is_admin(account['email']):
+            return handler.respond({'error': 'Admins only.'}, 403)
+        return admin_affiliate_status(handler, c, data)
     if path == '/api/admin/settings':
         if not _server(handler).is_admin(account['email']):
             return handler.respond({'error': 'Admins only.'}, 403)
@@ -544,3 +556,157 @@ def handle_post(handler, c, account, aid, path, data):
         except ValueError as e:
             return handler.respond({'error': str(e)}, 400)
     return None
+
+
+# ---------------------------------------------------------------- Affiliate program (stage 1: links, tracking, apply, admin)
+import hashlib
+import secrets as _secrets
+
+REF_COOKIE = 'gl_ref'
+REF_DAYS = 60
+_EMAIL_RE = re.compile(r'^[^@\s,;<>"]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$')
+
+
+def _ensure_affiliate_tables(c):
+    c.execute('''CREATE TABLE IF NOT EXISTS affiliates (id TEXT PRIMARY KEY, account_id TEXT NOT NULL UNIQUE, code TEXT NOT NULL UNIQUE,
+        payout_email TEXT NOT NULL, status TEXT NOT NULL, created TEXT NOT NULL, ip_hash TEXT NOT NULL DEFAULT '')''')
+    c.execute('''CREATE TABLE IF NOT EXISTS affiliate_clicks (id TEXT PRIMARY KEY, code TEXT NOT NULL, created TEXT NOT NULL, ip_hash TEXT NOT NULL)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS referrals (account_id TEXT PRIMARY KEY, affiliate_id TEXT NOT NULL, created TEXT NOT NULL,
+        status TEXT NOT NULL, flag TEXT NOT NULL DEFAULT '')''')
+
+
+def _now():
+    return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+def _ip_hash(handler):
+    ip = (handler.headers.get('X-Forwarded-For') or '').split(',')[0].strip() or handler.client_address[0]
+    salt = os.environ.get('DATABASE_URL', 'gridlocal')[-12:]
+    return hashlib.sha256((salt + '|' + ip).encode()).hexdigest()[:24]
+
+
+def _cookie_value(handler, name):
+    for part in handler.headers.get('Cookie', '').split(';'):
+        k, _, v = part.strip().partition('=')
+        if k == name:
+            return v
+    return ''
+
+
+def _valid_code(code):
+    return bool(re.fullmatch(r'[a-z0-9]{6,12}', code or ''))
+
+
+def referral_redirect(handler, c, path):
+    """GET /r/<code>: log the click, set a 60-day cookie, send the visitor to the app. Returns True when handled."""
+    m = re.fullmatch(r'/r/([A-Za-z0-9]{1,16})', path)
+    if not m:
+        return False
+    code = m.group(1).lower()
+    try:
+        _ensure_affiliate_tables(c)
+        row = c.execute('SELECT status FROM affiliates WHERE code=?', (code,)).fetchone()
+        if row and row['status'] != 'suspended':
+            c.execute('INSERT INTO affiliate_clicks(id,code,created,ip_hash) VALUES (?,?,?,?)', (_secrets.token_hex(8), code, _now(), _ip_hash(handler)))
+            c.commit()
+            secure = '; Secure' if handler.headers.get('X-Forwarded-Proto') == 'https' else ''
+            cookie = f'{REF_COOKIE}={code}; Max-Age={REF_DAYS * 86400}; Path=/; SameSite=Lax{secure}'
+        else:
+            cookie = None
+    except Exception:
+        cookie = None
+    handler.send_response(302)
+    handler.send_header('Location', '/')
+    handler.send_header('Cache-Control', 'no-store')
+    if cookie:
+        handler.send_header('Set-Cookie', cookie)
+    handler.send_header('Content-Length', '0')
+    handler.end_headers()
+    return True
+
+
+def attribute_signup(handler, c, aid, email):
+    """Called after a NEW account is created. Never raises and never blocks sign-up."""
+    try:
+        code = _cookie_value(handler, REF_COOKIE).lower()
+        if not _valid_code(code) or email.lower().endswith('@example.test'):
+            return
+        _ensure_affiliate_tables(c)
+        aff = c.execute('SELECT a.*, acc.email AS acc_email FROM affiliates a JOIN accounts acc ON acc.id=a.account_id WHERE a.code=?', (code,)).fetchone()
+        if not aff or aff['status'] == 'suspended':
+            return
+        flag = ''
+        em = email.lower()
+        if aff['account_id'] == aid or em == (aff['acc_email'] or '').lower() or em == (aff['payout_email'] or '').lower():
+            flag = 'self-referral (same email)'
+        elif aff['ip_hash'] and aff['ip_hash'] == _ip_hash(handler):
+            flag = 'same network as affiliate'
+        c.execute('INSERT INTO referrals(account_id,affiliate_id,created,status,flag) VALUES (?,?,?,?,?)',
+                  (aid, aff['id'], _now(), 'flagged' if flag else 'active', flag))
+    except Exception:
+        pass
+
+
+def _aff_stats(c, aff_id, code):
+    clicks = c.execute('SELECT COUNT(*) AS n FROM affiliate_clicks WHERE code=?', (code,)).fetchone()['n']
+    signups = c.execute("SELECT COUNT(*) AS n FROM referrals WHERE affiliate_id=? AND status='active'", (aff_id,)).fetchone()['n']
+    flagged = c.execute("SELECT COUNT(*) AS n FROM referrals WHERE affiliate_id=? AND status='flagged'", (aff_id,)).fetchone()['n']
+    return {'clicks': clicks, 'signups': signups, 'flagged': flagged, 'paying': 0, 'pending_earnings': 0.0,
+            'payout_note': 'Commissions start accruing once checkout is live. Nothing is owed yet.'}
+
+
+def affiliate_me(handler, c, account):
+    _ensure_affiliate_tables(c)
+    aff = c.execute('SELECT * FROM affiliates WHERE account_id=?', (account['id'],)).fetchone()
+    base = (handler.headers.get('X-Forwarded-Proto') or 'https') + '://' + (handler.headers.get('Host') or 'localhost')
+    if not aff:
+        return {'affiliate': None}
+    return {'affiliate': {'code': aff['code'], 'status': aff['status'], 'payout_email': aff['payout_email'], 'created': aff['created'],
+                          'link': f"{base}/r/{aff['code']}", **_aff_stats(c, aff['id'], aff['code'])}}
+
+
+def affiliate_apply(handler, c, account, aid, data):
+    _ensure_affiliate_tables(c)
+    email = str((data or {}).get('payout_email', '')).strip()
+    if not _EMAIL_RE.match(email) or len(email) > 254:
+        return handler.respond({'error': 'Enter a valid Interac e-transfer email address (Canadian bank accounts only).'}, 400)
+    if not (data or {}).get('agree'):
+        return handler.respond({'error': 'Please accept the affiliate terms.'}, 400)
+    aff = c.execute('SELECT * FROM affiliates WHERE account_id=?', (aid,)).fetchone()
+    if aff:
+        c.execute('UPDATE affiliates SET payout_email=? WHERE account_id=?', (email, aid))
+    else:
+        code = ''
+        for _ in range(10):
+            code = _secrets.token_hex(4)
+            if not c.execute('SELECT 1 FROM affiliates WHERE code=?', (code,)).fetchone():
+                break
+        status = 'approved' if _server(handler).is_admin(account['email']) else 'pending'
+        c.execute('INSERT INTO affiliates(id,account_id,code,payout_email,status,created,ip_hash) VALUES (?,?,?,?,?,?,?)',
+                  (_secrets.token_hex(8), aid, code, email, status, _now(), _ip_hash(handler)))
+    c.commit()
+    return handler.respond(affiliate_me(handler, c, account))
+
+
+def admin_affiliates(handler, c):
+    _ensure_affiliate_tables(c)
+    rows = []
+    for a in c.execute('SELECT a.*, acc.email AS acc_email, acc.name AS acc_name FROM affiliates a JOIN accounts acc ON acc.id=a.account_id ORDER BY a.created DESC').fetchall():
+        s = _aff_stats(c, a['id'], a['code'])
+        rows.append({'id': a['id'], 'name': a['acc_name'], 'email': a['acc_email'], 'payout_email': a['payout_email'], 'code': a['code'],
+                     'status': a['status'], 'created': a['created'], **s})
+    flags = [dict(r) for r in c.execute("SELECT r.account_id, r.created, r.flag, a.code FROM referrals r JOIN affiliates a ON a.id=r.affiliate_id WHERE r.status='flagged' ORDER BY r.created DESC LIMIT 100").fetchall()]
+    return {'affiliates': rows, 'flags': flags}
+
+
+def admin_affiliate_status(handler, c, data):
+    _ensure_affiliate_tables(c)
+    aid = str((data or {}).get('id', ''))
+    status = (data or {}).get('status')
+    if status not in ('approved', 'suspended', 'pending'):
+        return handler.respond({'error': 'Unknown status.'}, 400)
+    if not c.execute('SELECT 1 FROM affiliates WHERE id=?', (aid,)).fetchone():
+        return handler.respond({'error': 'Affiliate not found.'}, 404)
+    c.execute('UPDATE affiliates SET status=? WHERE id=?', (status, aid))
+    c.commit()
+    return handler.respond({'ok': True})

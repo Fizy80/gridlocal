@@ -695,6 +695,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond({'key': os.environ.get('GOOGLE_MAPS_API_KEY', ''), 'map_id': os.environ.get('GOOGLE_MAP_ID', 'DEMO_MAP_ID')})
         if path == '/api/auth-config':
             return self.respond({'google_client_id': os.environ.get('GOOGLE_CLIENT_ID', '')})
+        if path.startswith('/r/'):
+            with connect() as c:
+                if extras.referral_redirect(self, c, path):
+                    return
         if path.startswith('/api/'):
             with connect() as c:
                 account = self.account(c)
@@ -821,6 +825,7 @@ class Handler(BaseHTTPRequestHandler):
                 name = text_field(data, 'name', 2, 80)
                 c.execute('INSERT INTO accounts(id,email,password,name) VALUES (?,?,?,?)', (aid, email, password_hash(password), name))
                 self.seed_workspace(c, aid)
+                extras.attribute_signup(self, c, aid, email)
             cookie = self.session(c, aid)
             c.commit()
             return self.respond({'ok': True}, cookie=cookie)
@@ -843,6 +848,7 @@ class Handler(BaseHTTPRequestHandler):
                     name = 'My workspace'
                 c.execute('INSERT INTO accounts(id,email,password,name) VALUES (?,?,?,?)', (aid, email, 'google:' + secrets.token_hex(32), name))
                 self.seed_workspace(c, aid)
+                extras.attribute_signup(self, c, aid, email)
             cookie = self.session(c, aid)
             c.commit()
             return self.respond({'ok': True}, cookie=cookie)
