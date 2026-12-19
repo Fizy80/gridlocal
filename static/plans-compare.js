@@ -1,0 +1,39 @@
+// "vs Local Falcon" comparison under the plan cards on the Plans tab.
+// Local Falcon figures are typed in by hand from localfalcon.com/pricing, so they carry the date they were checked.
+(() => {
+ const CHECKED = 'Dec 19, 2026';
+ const LF = { starter: { name: 'Starter', price: 24.99, credits: 7500 }, growth: { name: 'Basic', price: 49.99, credits: 15150 }, agency: { name: 'Pro', price: 99.99, credits: 31250 } };
+ const money = n => '$' + n.toFixed(2);
+ const num = n => n.toLocaleString();
+ const box = document.createElement('section');
+ box.id = 'lf-compare';
+ box.style.cssText = 'margin-top:28px';
+ box.hidden = true;
+ const plans = document.getElementById('plans');
+ if (!plans) return;
+ plans.after(box);
+
+ function render() {
+  const p = state?.plans;
+  if (!p) return;
+  const rows = Object.entries(LF).filter(([id]) => p[id] && p[id].price).map(([id, lf]) => {
+   const g = p[id], save = lf.price - g.price, pct = Math.round(100 * save / lf.price);
+   const gCpd = Math.round(g.credits / g.price), lCpd = Math.round(lf.credits / lf.price);
+   return `<tr><th scope="row">${esc(g.name)} <small class="muted">vs Local Falcon ${esc(lf.name)}</small></th>
+    <td><strong>${money(g.price)}</strong>/mo</td><td>${money(lf.price)}/mo</td><td class="lf-save">Save ${money(save)}/mo (${pct}%)</td>
+    <td>${num(g.credits)}</td><td>${num(lf.credits)}</td><td>${num(gCpd)} vs ${num(lCpd)}</td></tr>`;
+  }).join('');
+  const html = `<h2 style="margin:0 0 6px">How Gridlocal compares with Local Falcon</h2>
+   <p class="muted" style="font-size:12.5px;margin:0 0 12px">Monthly plans, side by side. Local Falcon prices checked on ${CHECKED} at localfalcon.com/pricing and may have changed since.</p>
+   <div style="overflow-x:auto"><table class="lf-table" style="width:100%;border-collapse:collapse;font-size:13.5px">
+   <thead><tr><th></th><th>Gridlocal</th><th>Local Falcon</th><th>Your saving</th><th>Gridlocal credits</th><th>Local Falcon credits</th><th>Credits per $</th></tr></thead>
+   <tbody>${rows}</tbody></table></div>
+   <p class="muted" style="font-size:12px;margin:10px 0 0">Credits are each company's own unit, so compare credits per dollar rather than raw totals. Gridlocal charges 1 credit per map point and 2 per AI point.</p>`;
+  if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
+  box.hidden = false;
+  box.querySelectorAll('th,td').forEach(c => { c.style.cssText += ';text-align:left;padding:9px 12px;border-bottom:1px solid rgba(13,14,15,.1)'; });
+  box.querySelectorAll('.lf-save').forEach(c => { c.style.color = '#1e8e3e'; c.style.fontWeight = '700'; });
+ }
+ setInterval(render, 1000);
+ render();
+})();
