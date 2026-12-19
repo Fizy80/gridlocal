@@ -20,10 +20,16 @@
  .adm-bar{height:6px;border-radius:4px;background:rgba(13,14,15,.1);margin-top:5px;min-width:70px}.adm-bar i{display:block;height:100%;border-radius:4px;background:#2e7d32}.adm-bar i.hi{background:#e08a00}.adm-bar i.max{background:#c4452a}
  .adm-note{font-size:12px;color:var(--muted);margin:10px 0 0}
  .adm-tag{display:inline-block;font-size:11px;font-weight:700;border-radius:99px;padding:2px 8px;background:#fdecea;color:#c4452a;margin-left:6px}
- .adm-tag.ok{background:#e8f5e9;color:#1e8e3e}`;
+ .adm-tag.ok{background:#e8f5e9;color:#1e8e3e}.adm-tag.mid{background:#fff4e0;color:#b36b00}
+ .adm-tabs{display:flex;gap:8px;margin:0 0 18px}.adm-tab{padding:8px 16px;border-radius:99px;border:1.5px solid rgba(13,14,15,.15);background:#fff;font-weight:600;cursor:pointer}.adm-tab.on{background:#0d0e0f;color:#fff;border-color:#0d0e0f}
+ .adm-attn{border-radius:14px;padding:12px 16px;margin:0 0 18px;font-size:13.5px}.adm-attn.bad{background:#fdecea;border:1.5px solid #c4452a}.adm-attn.ok{background:#e8f5e9;border:1.5px solid #2e7d32}.adm-attn ul{margin:6px 0 0 18px;padding:0}
+ .adm-filters{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}.adm-filters input,.adm-filters select{padding:8px 12px}
+ .adm-table tr[data-scan]:hover td{background:rgba(13,14,15,.04)}`;
  document.head.append(css);
 
  let data = null, loadedAt = 0, loading = false, sortKey = 'revenue', sortDir = -1, search = '';
+ let tab = 'overview', scansData = null, scansLoading = false, scanFilters = { customer: '', status: '', platform: '', mode: '', days: '30' }, openScanData = null;
+ const PLATFORM_NAMES = { google_maps: 'Google Maps', apple_maps: 'Apple Maps', ai_mode: 'AI Mode', ai_overviews: 'AI Overviews', chatgpt: 'ChatGPT', gemini: 'Gemini' };
  const revenue = c => c.plan_price + c.pack_revenue;
  const sorters = { name: c => c.name.toLowerCase(), plan: c => c.plan_price, packs: c => c.packs, bought: c => c.credits_bought, revenue, usage: c => c.usage_pct, cost: c => c.month_cost, margin: c => c.month_margin, last: c => c.last_scan || '' };
 
@@ -50,22 +56,118 @@
   const body = rows.map(c => {
    const last = c.last_scan ? new Date(c.last_scan).toLocaleDateString() : '—';
    const bar = `<div class="adm-bar"><i class="${c.usage_pct >= 100 ? 'max' : c.usage_pct >= 80 ? 'hi' : ''}" style="width:${Math.min(100, c.usage_pct)}%"></i></div>`;
-   return `<tr class="${c.negative ? 'neg' : ''}"><td>${esc(c.name)}<br><small class="muted">${esc(c.email)}${c.admin ? ' · you (owner)' : ''}</small></td>
+   return `<tr class="${c.negative ? 'neg' : ''}"><td><a href="#" data-customer="${esc(c.email)}" title="See this customer's scans">${esc(c.name)}</a><br><small class="muted">${esc(c.email)}${c.admin ? ' · you (owner)' : ''}</small></td>
     <td>${esc(c.plan)}<br><small class="muted">${money(c.plan_price)}/mo</small></td><td>${c.packs}</td><td>${num(c.credits_bought)}<br><small class="muted">${money(c.pack_revenue)}</small></td>
     <td>${money(revenue(c))}</td><td>${num(c.used_month)} / ${num(c.allowance)} (${c.usage_pct}%)${bar}</td><td>${money(c.month_cost)}</td>
     <td><strong>${money(c.month_margin)}</strong>${c.negative ? '<span class="adm-tag">negative</span>' : ''}</td><td>${c.scans}<br><small class="muted">${last}${c.active ? '' : ' · inactive'}</small></td></tr>`;
   }).join('');
-  return `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px"><h3 style="margin:0">Customers</h3><input id="adm-search" placeholder="Search name or email" value="${esc(search)}" style="padding:8px 12px;width:240px;max-width:100%"></div>
+  return `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px"><h3 style="margin:0">Customers</h3><span style="display:flex;gap:8px;flex-wrap:wrap"><input id="adm-search" placeholder="Search name or email" value="${esc(search)}" style="padding:8px 12px;width:240px;max-width:100%"><button type="button" class="secondary small" id="adm-csv">Export CSV</button></span></div>
    <div style="overflow-x:auto"><table class="adm-table"><thead><tr>${th('name', 'Customer')}${th('plan', 'Plan')}${th('packs', 'Packs')}${th('bought', 'Credits bought')}${th('revenue', 'Revenue')}${th('usage', 'Credits used (month)')}${th('cost', 'Provider cost (month)')}${th('margin', 'Margin (month)')}${th('last', 'Scans · last')}</tr></thead><tbody>${body || '<tr><td colspan="9" class="muted">No customers match.</td></tr>'}</tbody></table></div>`;
+ }
+ function tabs() {
+  const t = (id, label) => `<button type="button" class="adm-tab ${tab === id ? 'on' : ''}" data-tab="${id}">${label}</button>`;
+  return `<div class="adm-tabs">${t('overview', 'Overview & customers')}${t('scans', 'Scans')}</div>`;
+ }
+ function attention(d) {
+  const k = d.kpis, items = [];
+  if (k.failed_scans_7d) items.push(`<a href="#" data-attn="problem">${k.failed_scans_7d} failed or partial scan${k.failed_scans_7d === 1 ? '' : 's'} in the last 7 days</a>`);
+  const neg = d.customers.filter(c => c.negative);
+  if (neg.length) items.push(`${neg.length} negative-margin customer${neg.length === 1 ? '' : 's'}: ${neg.map(c => esc(c.name)).join(', ')}`);
+  const near = d.customers.filter(c => !c.admin && c.usage_pct >= 80);
+  if (near.length) items.push(`${near.length} account${near.length === 1 ? '' : 's'} at 80%+ of plan credits: ${near.map(c => esc(c.name) + ' (' + c.usage_pct + '%)').join(', ')}`);
+  return `<div class="adm-attn ${items.length ? 'bad' : 'ok'}"><strong>${items.length ? 'Needs attention' : 'All clear'}</strong>${items.length ? '<ul>' + items.map(i => '<li>' + i + '</li>').join('') + '</ul>' : ' No failed scans, negative margins or accounts near their credit limit.'}</div>`;
+ }
+ function csvExport() {
+  if (!data) return;
+  const cols = [['name', 'Name'], ['email', 'Email'], ['plan', 'Plan'], ['plan_price', 'Plan price'], ['packs', 'Packs'], ['credits_bought', 'Credits bought'], ['pack_revenue', 'Pack revenue'], ['used_month', 'Credits used (month)'], ['allowance', 'Plan credits'], ['usage_pct', 'Usage %'], ['month_cost', 'Provider cost (month)'], ['month_margin', 'Margin (month)'], ['scans', 'Scans'], ['last_scan', 'Last scan']];
+  const cell = v => { v = v == null ? '' : String(v); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };
+  const csv = [cols.map(c => cell(c[1])).join(',')].concat(data.customers.map(r => cols.map(c => cell(r[c[0]])).join(','))).join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  const a = document.createElement('a'); a.href = url; a.download = 'gridlocal-customers-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+ }
+ const ago = iso => { const m = Math.max(1, Math.round((Date.now() - new Date(iso)) / 60000)); return m < 60 ? m + 'm ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'; };
+ const statusTag = s => `<span class="adm-tag ${s === 'complete' ? 'ok' : ['failed', 'partial', 'interrupted'].includes(s) ? '' : 'mid'}">${esc(s)}</span>`;
+ function scansView() {
+  if (openScanData) return scanDetail(openScanData);
+  const f = scanFilters, d = scansData;
+  const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
+  const filters = `<div class="adm-filters">
+   <input id="sf-customer" placeholder="Customer email" value="${esc(f.customer)}">
+   <select id="sf-status">${opt('', f.status, 'Any status')}${opt('problem', f.status, 'Failed / partial / interrupted')}${opt('complete', f.status, 'Complete')}${opt('running', f.status, 'Running')}${opt('failed', f.status, 'Failed')}${opt('partial', f.status, 'Partial')}</select>
+   <select id="sf-platform">${opt('', f.platform, 'Any platform')}${Object.entries(PLATFORM_NAMES).map(([k, v]) => opt(k, f.platform, v)).join('')}</select>
+   <select id="sf-mode">${opt('', f.mode, 'Live and sample')}${opt('live', f.mode, 'Live only')}${opt('demo', f.mode, 'Sample only')}</select>
+   <select id="sf-days">${opt('1', f.days, 'Last 24 hours')}${opt('7', f.days, 'Last 7 days')}${opt('30', f.days, 'Last 30 days')}${opt('365', f.days, 'Last year')}${opt('', f.days, 'All time')}</select></div>`;
+  if (!d) return filters + '<p class="muted">Loading scans…</p>';
+  const t = d.totals;
+  const sum = `<p class="muted" style="font-size:12.5px;margin:0 0 10px">${t.scans} scans${t.scans >= d.limit ? ' (showing the latest ' + d.limit + ')' : ''} · ${t.problem} failed, partial or interrupted · ${t.failed_points} failed points · ${t.cached_points} of ${t.points} points served from cache · ${t.credits.toLocaleString()} credits · ${money(t.cost)} provider cost</p>`;
+  const rows = d.scans.map(s => `<tr data-scan="${esc(s.id)}" class="${['failed', 'partial', 'interrupted'].includes(s.status) ? 'neg' : ''}" style="cursor:pointer">
+   <td>${esc(s.business)}<br><small class="muted">${esc(s.email)}</small></td><td>${esc(s.keyword)}</td><td>${esc(PLATFORM_NAMES[s.platform] || s.platform)}<br><small class="muted">${esc(s.mode === 'live' ? 'live' : 'sample')} · ${s.size}×${s.size}</small></td>
+   <td>${statusTag(s.status)}${s.failed ? `<br><small class="muted">${s.failed} failed: ${esc(Object.entries(s.error_kinds).map(([k, v]) => v + ' ' + k).join(', '))}</small>` : ''}</td>
+   <td>${s.completed}/${s.total}${s.cached_points ? `<br><small class="muted">${s.cached_points} cached</small>` : ''}</td><td>${s.average == null ? '—' : s.average}</td><td>${num(s.credits)}</td><td>${s.mode === 'live' ? money(s.cost) : '—'}</td><td>${ago(s.created)}</td></tr>`).join('');
+  return filters + sum + `<div style="overflow-x:auto"><table class="adm-table"><thead><tr><th>Business · customer</th><th>Keyword</th><th>Platform</th><th>Status</th><th>Points</th><th>Avg rank</th><th>Credits</th><th>Provider cost</th><th>When</th></tr></thead><tbody>${rows || '<tr><td colspan="9" class="muted">No scans match these filters.</td></tr>'}</tbody></table></div><p class="adm-note">Click a row to open its results.</p>`;
+ }
+ function scanDetail(sc) {
+  const m = sc.metrics || {};
+  const cell = p => {
+   const bad = p.status === 'error';
+   const r = p.rank;
+   const col = bad ? '#9e9e9e' : r == null ? '#c4452a' : r <= 3 ? '#2e7d32' : r <= 10 ? '#e08a00' : '#d9622b';
+   return `<button type="button" data-point="${sc.points.indexOf(p)}" title="Point ${p.row + 1},${p.col + 1}" style="background:${col};color:#fff;border:0;border-radius:8px;min-height:38px;font-weight:700;cursor:pointer">${bad ? '!' : r == null ? '20+' : r}</button>`;
+  };
+  const grid = sc.points.some(p => p.row != null) ? `<div style="display:grid;grid-template-columns:repeat(${sc.size || 1},minmax(34px,52px));gap:4px;margin:12px 0">${sc.points.map(cell).join('')}</div>` : '<p class="muted">This scan has no grid.</p>';
+  return `<p><a href="#" data-back="1">← Back to all scans</a></p>
+   <h3 style="margin:0">${esc(sc.business_name)} · “${esc(sc.keyword)}” ${statusTag(sc.status)}</h3>
+   <p class="muted" style="font-size:12.5px;margin:4px 0 0">${esc(sc.account_email)} · ${esc(PLATFORM_NAMES[sc.platform] || sc.platform || 'Google Maps')} · ${sc.mode === 'live' ? 'live' : 'sample data'} · ${sc.size}×${sc.size} · ${new Date(sc.created).toLocaleString()} · ${num(sc.credits)} credits${sc.mode === 'live' ? ' · provider cost ' + money(sc.cost) : ''}</p>
+   <div class="adm-cards" style="margin-top:14px"><div class="adm-card"><small>Average rank</small><b>${m.average == null ? '—' : m.average}</b></div><div class="adm-card"><small>Top 3 coverage</small><b>${m.top3 == null ? '—' : m.top3 + '%'}</b></div><div class="adm-card"><small>Points done</small><b>${m.completed}/${m.total}</b></div><div class="adm-card"><small>Found</small><b>${m.found}</b></div></div>
+   ${grid}<div id="adm-point" class="adm-note">Click a cell to see that point's competitors or its error.</div>`;
+ }
+ function pointDetail(p) {
+  if (p.status === 'error') return `<strong>Failed:</strong> ${esc(p.error || 'Unknown error')} <span class="muted">(${esc(p.error_kind || 'error')})</span>`;
+  const rows = (p.competitors || []).slice(0, 8).map((c, i) => `<li>${i + 1}. ${esc(c.name || '—')}${c.target ? ' <b>(this business)</b>' : ''}</li>`).join('');
+  return `<strong>Rank ${p.rank == null ? 'not found' : p.rank}</strong>${p.cached ? ' · from cache' : ''}<ol style="margin:6px 0 0;padding-left:0;list-style:none">${rows || '<li class="muted">No competitor list for this point.</li>'}</ol>`;
  }
  function draw() {
   if (!data) return;
-  const focus = document.activeElement && document.activeElement.id === 'adm-search';
-  section.innerHTML = cards(data.kpis) + plansTable(data.plans) + customersTable(data.customers) + `<p class="adm-note">${esc(data.note)}</p>`;
-  if (focus) { const i = document.getElementById('adm-search'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+  const focus = document.activeElement && ['adm-search', 'sf-customer'].includes(document.activeElement.id) ? document.activeElement.id : null;
+  const body = tab === 'scans' ? scansView()
+   : attention(data) + cards(data.kpis) + plansTable(data.plans) + customersTable(data.customers) + `<p class="adm-note">${esc(data.note)}</p>`;
+  section.innerHTML = tabs() + body;
+  if (focus) { const i = document.getElementById(focus); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
  }
- section.addEventListener('click', e => { const t = e.target.closest('th[data-sort]'); if (!t) return; const k = t.dataset.sort; if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = k === 'name' ? 1 : -1; } draw(); });
- section.addEventListener('input', e => { if (e.target.id === 'adm-search') { search = e.target.value; draw(); } });
+ async function loadScans() {
+  if (scansLoading) return; scansLoading = true;
+  try {
+   const q = new URLSearchParams(Object.entries(scanFilters).filter(([, v]) => v)).toString();
+   scansData = await api('admin/scans' + (q ? '?' + q : ''));
+  } catch (e) { scansData = { scans: [], totals: { scans: 0, problem: 0, failed_points: 0, cached_points: 0, points: 0, credits: 0, cost: 0 }, limit: 300 }; toast(e.message); }
+  finally { scansLoading = false; draw(); }
+ }
+ let filterTimer = 0;
+ const refilter = () => { scansData = null; draw(); clearTimeout(filterTimer); filterTimer = setTimeout(loadScans, 350); };
+ section.addEventListener('click', async e => {
+  const t = e.target;
+  const tabBtn = t.closest('[data-tab]');
+  if (tabBtn) { tab = tabBtn.dataset.tab; openScanData = null; if (tab === 'scans' && !scansData) loadScans(); draw(); return; }
+  const cust = t.closest('[data-customer]');
+  if (cust) { e.preventDefault(); scanFilters = { ...scanFilters, customer: cust.dataset.customer, status: '', days: '' }; tab = 'scans'; openScanData = null; refilter(); return; }
+  const attn = t.closest('[data-attn]');
+  if (attn) { e.preventDefault(); scanFilters = { customer: '', status: 'problem', platform: '', mode: '', days: '7' }; tab = 'scans'; openScanData = null; refilter(); return; }
+  if (t.closest('[data-back]')) { e.preventDefault(); openScanData = null; draw(); return; }
+  if (t.closest('#adm-csv')) { csvExport(); return; }
+  const pt = t.closest('[data-point]');
+  if (pt && openScanData) { const box = document.getElementById('adm-point'); box.innerHTML = pointDetail(openScanData.points[Number(pt.dataset.point)]); return; }
+  const row = t.closest('tr[data-scan]');
+  if (row) { try { openScanData = await api('admin/scans/' + row.dataset.scan); draw(); } catch (err) { toast(err.message); } return; }
+  const th = t.closest('th[data-sort]'); if (!th) return; const k = th.dataset.sort; if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = k === 'name' ? 1 : -1; } draw();
+ });
+ section.addEventListener('input', e => {
+  if (e.target.id === 'adm-search') { search = e.target.value; draw(); }
+  if (e.target.id === 'sf-customer') { scanFilters.customer = e.target.value; refilter(); }
+ });
+ section.addEventListener('change', e => {
+  const m = { 'sf-status': 'status', 'sf-platform': 'platform', 'sf-mode': 'mode', 'sf-days': 'days' }[e.target.id];
+  if (m) { scanFilters[m] = e.target.value; refilter(); }
+ });
 
  async function load() {
   if (loading) return; loading = true;
