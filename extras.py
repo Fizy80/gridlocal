@@ -40,6 +40,7 @@ def admin_customers(handler, c):
                          "COALESCE(SUM(CASE WHEN mode='live' THEN cost ELSE 0 END),0) AS cost "
                          "FROM scans WHERE created LIKE ? GROUP BY account_id", (month + '%',)).fetchall():
         month_stats[row['account_id']] = row
+    cap_pct = get_settings(c)['spend_cap_pct']
     customers = []
     for acct in c.execute("SELECT id, email, name, plan FROM accounts ORDER BY email").fetchall():
         led = ledgers.get(acct['id'], {})
@@ -52,7 +53,7 @@ def admin_customers(handler, c):
         allowance = int(plan.get('credits', 0))
         used_month = int(ms['credits']) if ms else 0
         month_cost = round(float(ms['cost']), 4) if ms else 0.0
-        month_packs = float(led.get('spent', 0)) if led.get('since') == month else 0.0
+        month_packs = _month_packs(led)
         month_margin = round(price + month_packs - month_cost, 2)
         last_scan = st['last_scan'] if st else None
         customers.append({
@@ -69,6 +70,8 @@ def admin_customers(handler, c):
             'usage_pct': round(100 * used_month / allowance) if allowance else 0,
             'month_cost': month_cost, 'month_margin': month_margin,
             'negative': (not is_admin) and month_margin < 0,
+            'cost_share_pct': round(100 * month_cost / (price + month_packs)) if (price + month_packs) > 0 else 0,
+            'at_cap': (not is_admin) and (price + month_packs) > 0 and month_cost >= (price + month_packs) * cap_pct / 100,
         })
     customers.sort(key=lambda x: (x['pack_revenue'] + x['plan_price']), reverse=True)
     return customers
@@ -180,6 +183,92 @@ def admin_scan_detail(handler, c, scan_id):
     return out
 
 
+# ---- guardrails: editable settings, per-account spend cap, floor price ----
+SETTINGS_KEY = 'settings:guardrails'
+DEFAULT_SETTINGS = {
+    'min_margin_pct': 30,        # every credit must sell for at least provider cost + this margin
+    'spend_cap_pct': 60,         # an account's provider cost may not exceed this share of what it pays this month
+    'low_searchapi_pct': 15,     # warn when SearchApi.io has less than this share of its monthly searches left
+    'low_dataforseo_usd': 5,     # warn when the DataForSEO balance drops below this
+    'enforce_floor': True,       # block scans on a platform whose credit price is below the floor
+    'enforce_cap': True,         # pause an account's live scans when it reaches the spend cap
+}
+SETTING_LIMITS = {'min_margin_pct': (0, 90), 'spend_cap_pct': (10, 95), 'low_searchapi_pct': (1, 90), 'low_dataforseo_usd': (0, 10000)}
+
+
+def get_settings(c):
+    try:
+        row = c.execute('SELECT results FROM serp_cache WHERE key=?', (SETTINGS_KEY,)).fetchone()
+        saved = json.loads(row['results']) if row else {}
+    except Exception:
+        saved = {}
+    return {**DEFAULT_SETTINGS, **{k: v for k, v in saved.items() if k in DEFAULT_SETTINGS}}
+
+
+def save_settings(c, data):
+    new = {}
+    for key, (lo, hi) in SETTING_LIMITS.items():
+        if key in data:
+            value = data[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not lo <= value <= hi:
+                raise ValueError('%s must be a number between %s and %s.' % (key.replace('_', ' '), lo, hi))
+            new[key] = value
+    for key in ('enforce_floor', 'enforce_cap'):
+        if key in data:
+            if not isinstance(data[key], bool):
+                raise ValueError('%s must be on or off.' % key.replace('_', ' '))
+            new[key] = data[key]
+    merged = {**get_settings(c), **new}
+    c.execute('INSERT INTO serp_cache(key,created,results) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET created=excluded.created, results=excluded.results',
+              (SETTINGS_KEY, time.time(), json.dumps(merged)))
+    c.commit()
+    _BAL['data'] = None   # thresholds changed: re-evaluate balances
+    return merged
+
+
+def _month():
+    return dt.datetime.now(dt.timezone.utc).strftime('%Y-%m')
+
+
+def _month_packs(ledger):
+    by_month = ledger.get('by_month') or {}
+    if by_month:
+        return float(by_month.get(_month(), 0))
+    return float(ledger.get('spent', 0)) if ledger.get('since') == _month() else 0.0
+
+
+def check_scan_allowed(handler, c, account, platform, points):
+    """Return an error message when a live scan must not run, else None. The owner is never blocked."""
+    srv = _server(handler)
+    if srv.is_admin(account['email']):
+        return None
+    st = get_settings(c)
+    month = _month()
+    plan = srv.PLANS.get(account['plan'], {})
+    rate = srv.CREDITS_PER_POINT.get(platform, 1)
+    # Floor price: is the cheapest plan credit still above provider cost + margin on this platform?
+    if st['enforce_floor']:
+        row = c.execute("SELECT COALESCE(SUM(cost),0) AS cost, COALESCE(SUM(size*size),0) AS pts FROM scans WHERE mode='live' AND status='complete' AND platform=? AND created LIKE ?", (platform, month + '%')).fetchone()
+        cost_pt = float(row['cost']) / int(row['pts']) if int(row['pts']) >= 100 and float(row['cost']) > 0 else DEFAULT_POINT_COST.get(platform, 0.002)
+        cheapest = min(p['price'] / p['credits'] for p in srv.PLANS.values() if p.get('credits'))
+        if cheapest < cost_pt / rate * (1 + st['min_margin_pct'] / 100):
+            return 'This platform is temporarily unavailable while pricing is reviewed. No credits were charged.'
+    # Per-account spend cap
+    if st['enforce_cap']:
+        led = {}
+        try:
+            r = c.execute('SELECT results FROM serp_cache WHERE key=?', ('credits:' + account['id'],)).fetchone()
+            led = json.loads(r['results']) if r else {}
+        except Exception:
+            pass
+        revenue = float(plan.get('price', 0)) + _month_packs(led)
+        row = c.execute("SELECT COALESCE(SUM(cost),0) AS cost FROM scans WHERE account_id=? AND mode='live' AND created LIKE ?", (account['id'], month + '%')).fetchone()
+        est = points * DEFAULT_POINT_COST.get(platform, 0.002)
+        if float(row['cost']) + est > revenue * st['spend_cap_pct'] / 100:
+            return 'You have reached the live-scan usage limit for your plan this month. Buy a credit pack or upgrade your plan to keep scanning. No credits were charged.'
+    return None
+
+
 # ---- provider balances (cached for a minute so the Admin page cannot hammer the providers) ----
 _BAL = {'at': 0.0, 'data': None}
 LOW_SEARCHES_PCT = 15      # warn when SearchApi.io has under 15% of its monthly searches left
@@ -192,9 +281,11 @@ def _get_json(url, headers):
         return json.load(response)
 
 
-def provider_balances():
+def provider_balances(settings=None):
     if _BAL['data'] is not None and time.time() - _BAL['at'] < 60:
         return _BAL['data']
+    settings = settings or DEFAULT_SETTINGS
+    LOW_DATAFORSEO_USD = float(settings['low_dataforseo_usd']); LOW_SEARCHES_PCT = float(settings['low_searchapi_pct'])
     out = []
     # DataForSEO: Google Maps, AI Mode, AI Overviews
     entry = {'name': 'DataForSEO', 'serves': 'Google Maps, AI Mode, AI Overviews', 'ok': False}
@@ -252,11 +343,11 @@ def record_cache_hit(c, platform, points, credits):
 
 
 DEFAULT_POINT_COST = {'google_maps': 0.002, 'apple_maps': 0.002, 'ai_mode': 0.004, 'ai_overviews': 0.004}
-MIN_MARGIN_PCT = 30   # default floor: every credit must sell for at least cost + 30%
 
 
 def admin_economics(handler, c):
     srv = _server(handler)
+    st = get_settings(c)
     month = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m')
     plans = srv.PLANS
     per_credit = {pid: p['price'] / p['credits'] for pid, p in plans.items() if p.get('credits')}
@@ -290,7 +381,7 @@ def admin_economics(handler, c):
         rec = plats.get(plat, {'scans': 0, 'points': 0, 'ok_points': 0, 'cached_points': 0, 'credits': 0, 'cost': 0.0, 'paid_credits': 0})
         paid_pts = rec['ok_points'] - rec['cached_points']
         cost_pt = rec['cost'] / paid_pts if paid_pts > 0 and rec['cost'] > 0 else DEFAULT_POINT_COST.get(plat, 0.002)
-        floor_credit = cost_pt / rate * (1 + MIN_MARGIN_PCT / 100)
+        floor_credit = cost_pt / rate * (1 + st['min_margin_pct'] / 100)
         revenue = rec['paid_credits'] * cheapest
         ch = cache.get(plat, {})
         s_cost = ch.get('points', 0) * cost_pt + rec['cached_points'] * cost_pt
@@ -309,10 +400,11 @@ def admin_economics(handler, c):
                         'worst_case_cost': round(max((p['credits'] / r['credits_per_point']) * r['cost_per_point'] for r in rows if r['credits_per_point']) if rows else 0, 2)})
     for bp in by_plan:   # most expensive platform used for every credit, as a share of the price
         bp['worst_case_margin_pct'] = round(100 * (bp['price'] - bp['worst_case_cost']) / bp['price']) if bp['price'] else 0
-    return {'platforms': rows, 'plans': by_plan, 'min_margin_pct': MIN_MARGIN_PCT,
+    return {'platforms': rows, 'plans': by_plan, 'min_margin_pct': st['min_margin_pct'], 'settings': st,
+            'unlimited': [r['email'] for r in c.execute('SELECT email FROM accounts').fetchall() if srv.is_admin(r['email'])],
             'cache': {'hits': saved_hits, 'credits_saved': saved_credits, 'cost_saved': round(saved_cost, 2)},
             'failed': {'scans': problem_scans, 'points': failed_points, 'cost': round(failed_cost, 4)},
-            'providers': provider_balances(),
+            'providers': provider_balances(st),
             'note': 'Month to date, live scans only. Revenue is credits charged by paying customers at the cheapest plan price per credit, a conservative estimate. '
                     'Cost per point is what the provider actually billed this month, or the published price when there is not enough data yet. '
                     'Cache savings count repeat scans and points served without a provider call.'}
@@ -333,7 +425,7 @@ def handle_get(handler, c, account, path):
     if path == '/api/admin/providers':
         if not _server(handler).is_admin(account['email']):
             return handler.respond({'error': 'Admins only.'}, 403)
-        return handler.respond({'providers': provider_balances()})
+        return handler.respond({'providers': provider_balances(get_settings(c))})
     if path == '/api/admin/economics':
         if not _server(handler).is_admin(account['email']):
             return handler.respond({'error': 'Admins only.'}, 403)
@@ -346,4 +438,11 @@ def handle_get(handler, c, account, path):
 
 
 def handle_post(handler, c, account, aid, path, data):
+    if path == '/api/admin/settings':
+        if not _server(handler).is_admin(account['email']):
+            return handler.respond({'error': 'Admins only.'}, 403)
+        try:
+            return handler.respond({'settings': save_settings(c, data)})
+        except ValueError as e:
+            return handler.respond({'error': str(e)}, 400)
     return None

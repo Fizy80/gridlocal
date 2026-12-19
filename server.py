@@ -404,6 +404,9 @@ def add_credits(c, aid, pack):
     ledger['spent'] = round(float(ledger.get('spent', 0)) + pack['price'], 2)
     ledger['packs'] = int(ledger.get('packs', 0)) + 1
     ledger.setdefault('since', dt.datetime.now(dt.timezone.utc).strftime('%Y-%m'))
+    month = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m')
+    by_month = ledger.setdefault('by_month', {})
+    by_month[month] = round(float(by_month.get(month, 0)) + pack['price'], 2)
     save_ledger(c, aid, ledger)
     return ledger
 
@@ -917,6 +920,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('A Google listing ID is required to match the exact business.')
                 if searchapi.km_between(lat, lng, b['lat'], b['lng']) > MAX_CENTER_KM:
                     raise ValueError('The scan center is far from this business, so no paid lookups were made. Press "Business location" to reset the center.')
+                blocked = extras.check_scan_allowed(self, c, a, platform, size*size)
+                if blocked:
+                    return self.respond({'error': blocked}, 402)
                 running = c.execute("SELECT COUNT(*) FROM scans WHERE status='running' AND created>?", (running_cutoff(),)).fetchone()[0]
                 if running >= 2:
                     return self.respond({'error': 'Two scans are already running. Try again when one finishes.'}, 429)
