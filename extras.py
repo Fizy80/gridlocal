@@ -245,6 +245,9 @@ def check_scan_allowed(handler, c, account, platform, points):
         return None
     st = get_settings(c)
     month = _month()
+    status = platform_status(handler, c).get(platform) or {}
+    if status.get('down'):
+        return '%s is temporarily unavailable. New scans are paused and no credits were charged.' % srv.PLATFORMS[platform]['name']
     plan = srv.PLANS.get(account['plan'], {})
     rate = srv.CREDITS_PER_POINT.get(platform, 1)
     # Floor price: is the cheapest plan credit still above provider cost + margin on this platform?
@@ -411,7 +414,60 @@ def admin_economics(handler, c):
                     'Cache savings count repeat scans and points served without a provider call.'}
 
 
+# ---- customer-facing: provider outages and nearness to the usage limit ----
+PROVIDER_OF = {'apple_maps': 'SearchApi.io', 'google_maps': 'DataForSEO', 'ai_mode': 'DataForSEO', 'ai_overviews': 'DataForSEO'}
+
+
+def platform_status(handler, c):
+    """{platform: {'down': bool, 'reason': str}}. A platform is down when its provider reports no balance left,
+    or when a recent scan on it was refused for balance or sign-in reasons and nothing has succeeded since."""
+    srv = _server(handler)
+    down = {}
+    try:
+        balances = {b['name']: b for b in provider_balances(get_settings(c))}
+    except Exception:
+        balances = {}
+    cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=60)).isoformat()
+    for plat, prov in PROVIDER_OF.items():
+        b = balances.get(prov)
+        if b and b.get('ok') and b.get('remaining') is not None and b['remaining'] <= (0.5 if prov == 'DataForSEO' else 0):
+            down[plat] = {'down': True, 'reason': 'balance'}
+            continue
+        bad = c.execute("SELECT created FROM scans WHERE platform=? AND mode='live' AND created>? AND (results LIKE ? OR results LIKE ?) ORDER BY created DESC LIMIT 1",
+                        (plat, cutoff, '%"error_kind": "balance"%', '%"error_kind": "auth"%')).fetchone()
+        if bad:
+            ok = c.execute("SELECT 1 AS x FROM scans WHERE platform=? AND mode='live' AND status='complete' AND created>? LIMIT 1", (plat, bad['created'])).fetchone()
+            if not ok:
+                down[plat] = {'down': True, 'reason': 'refused'}
+                continue
+        down[plat] = {'down': False, 'reason': ''}
+    return {p: {**v, 'name': srv.PLATFORMS[p]['name']} for p, v in down.items()}
+
+
+def usage_limit(handler, c, account):
+    """How close this account is to its monthly live-scan usage limit (the spend cap), as a percentage of the limit."""
+    srv = _server(handler)
+    if srv.is_admin(account['email']):
+        return {'applies': False}
+    st = get_settings(c)
+    plan = srv.PLANS.get(account['plan'], {})
+    try:
+        r = c.execute('SELECT results FROM serp_cache WHERE key=?', ('credits:' + account['id'],)).fetchone()
+        led = json.loads(r['results']) if r else {}
+    except Exception:
+        led = {}
+    revenue = float(plan.get('price', 0)) + _month_packs(led)
+    row = c.execute("SELECT COALESCE(SUM(cost),0) AS cost FROM scans WHERE account_id=? AND mode='live' AND created LIKE ?", (account['id'], _month() + '%')).fetchone()
+    limit = revenue * st['spend_cap_pct'] / 100
+    pct = round(100 * float(row['cost']) / limit) if limit > 0 else 0
+    return {'applies': bool(st['enforce_cap']), 'pct': pct, 'near': pct >= 80, 'at_limit': pct >= 100}
+
+
 def handle_get(handler, c, account, path):
+    if path == '/api/platform-status':
+        return handler.respond({'platforms': platform_status(handler, c), 'admin': bool(_server(handler).is_admin(account['email']))})
+    if path == '/api/usage-limit':
+        return handler.respond(usage_limit(handler, c, account))
     if path == '/api/admin/customers':
         if not _server(handler).is_admin(account['email']):
             return handler.respond({'error': 'Admins only.'}, 403)
