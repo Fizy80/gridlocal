@@ -590,7 +590,7 @@ def advance_scan(sid, budget=ADVANCE_BUDGET, workers=4):
         if not any(p.get('status') == 'pending' for p in points) and owns_scan(sid, token, extend=False):
             state = 'complete' if all(p['status'] == 'complete' for p in points) else 'partial' if any(p['status'] == 'complete' for p in points) else 'failed'
             # Only points that returned a result are charged: failed or skipped points are refunded.
-            charged = round(row['credits'] * sum(1 for p in points if p['status'] == 'complete') / len(points)) if points else row['credits']
+            charged = round(scan_units(platform or 'google_maps', row['size']) * sum(1 for p in points if p['status'] == 'complete') / len(points)) if points else row['credits']
             with connect() as c:
                 c.execute('UPDATE scans SET status=?, credits=? WHERE id=? AND lease_token=?', (state, charged, sid, token))
         return True

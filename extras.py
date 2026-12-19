@@ -7,6 +7,7 @@ import base64
 import datetime as dt
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -437,7 +438,48 @@ def handle_get(handler, c, account, path):
     return None
 
 
+def retry_failed_points(handler, c, account, aid, sid):
+    srv = _server(handler)
+    row = c.execute('SELECT * FROM scans WHERE id=? AND account_id=?', (sid, aid)).fetchone()
+    if not row:
+        return handler.respond({'error': 'Scan not found.'}, 404)
+    if row['mode'] != 'live':
+        return handler.respond({'error': 'Only live scans have lookups to retry.'}, 400)
+    if row['status'] == 'running':
+        return handler.respond({'error': 'This scan is still running.'}, 400)
+    points = json.loads(row['results'])
+    bad = [p for p in points if p.get('status') == 'error']
+    if not bad:
+        return handler.respond({'error': 'This scan has no failed points to retry.'}, 400)
+    platform = row['platform'] or 'google_maps'
+    units = srv.scan_units(platform, row['size'])
+    need = round(units * len(bad) / len(points))
+    if not srv.is_admin(account['email']):
+        month = _month()
+        used = c.execute('SELECT COALESCE(SUM(credits),0) FROM scans WHERE account_id=? AND created LIKE ?', (aid, month + '%')).fetchone()[0]
+        left = srv.credit_status(c, account, used)['left']
+        if need > left:
+            return handler.respond({'error': 'Retrying %d failed points needs %s credits and you have %s left. Buy more credits first.' % (len(bad), format(need, ','), format(left, ','))}, 403)
+        blocked = check_scan_allowed(handler, c, account, platform, len(bad))
+        if blocked:
+            return handler.respond({'error': blocked}, 402)
+    running = c.execute("SELECT COUNT(*) FROM scans WHERE status='running' AND created>?", (srv.running_cutoff(),)).fetchone()[0]
+    if running >= 2:
+        return handler.respond({'error': 'Two scans are already running. Try again when one finishes.'}, 429)
+    for p in bad:
+        for key in ('error', 'error_kind', 'detail'):
+            p.pop(key, None)
+        p.update({'status': 'pending', 'rank': None, 'competitors': []})
+    c.execute("UPDATE scans SET results=?, status='running', lease_token=NULL, lease_until=0 WHERE id=?", (json.dumps(points), sid))
+    c.commit()
+    srv.start_background(sid)
+    return handler.respond({'id': sid, 'retrying': len(bad), 'credits': need}, 200)
+
+
 def handle_post(handler, c, account, aid, path, data):
+    m = re.match(r'^/api/scans/([0-9a-f]{32})/retry$', path)
+    if m:
+        return retry_failed_points(handler, c, account, aid, m.group(1))
     if path == '/api/admin/settings':
         if not _server(handler).is_admin(account['email']):
             return handler.respond({'error': 'Admins only.'}, 403)
