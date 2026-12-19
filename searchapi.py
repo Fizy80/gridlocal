@@ -150,6 +150,8 @@ def request(params, timeout):
             raise ProviderError('auth', 'The data provider rejected the account sign-in. Check the API key.', True, detail) from None
         if e.code == 402:
             raise ProviderError('balance', 'The data provider account is out of credit. Add funds, then run the scan again.', True, detail) from None
+        if e.code == 429 and 'used all' in str(detail).lower():
+            raise ProviderError('balance', 'The Apple Maps data provider (SearchApi.io) has used up its searches for the month. Upgrade the SearchApi.io plan, then run the scan again. Failed points are not charged.', True, detail) from None
         if e.code == 429:
             raise ProviderError('rate', 'The data provider refused the lookup: too many requests at once, or the account\'s search allowance is used up.', False, detail) from None
         raise ProviderError('failed', f'The lookup failed (error {e.code}).', False, detail) from None

@@ -586,8 +586,10 @@ def advance_scan(sid, budget=ADVANCE_BUDGET, workers=4):
                 return True  # another worker took over; stop without overwriting its results
         if not any(p.get('status') == 'pending' for p in points) and owns_scan(sid, token, extend=False):
             state = 'complete' if all(p['status'] == 'complete' for p in points) else 'partial' if any(p['status'] == 'complete' for p in points) else 'failed'
+            # Only points that returned a result are charged: failed or skipped points are refunded.
+            charged = round(row['credits'] * sum(1 for p in points if p['status'] == 'complete') / len(points)) if points else row['credits']
             with connect() as c:
-                c.execute('UPDATE scans SET status=? WHERE id=? AND lease_token=?', (state, sid, token))
+                c.execute('UPDATE scans SET status=?, credits=? WHERE id=? AND lease_token=?', (state, charged, sid, token))
         return True
     finally:
         with connect() as c:
