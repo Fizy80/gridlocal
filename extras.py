@@ -43,7 +43,7 @@ def admin_customers(handler, c):
         month_stats[row['account_id']] = row
     cap_pct = get_settings(c)['spend_cap_pct']
     customers = []
-    for acct in c.execute("SELECT id, email, name, plan FROM accounts ORDER BY email").fetchall():
+    for acct in c.execute("SELECT id, email, name, plan FROM accounts WHERE email NOT LIKE 'viewas-%' ORDER BY email").fetchall():
         led = ledgers.get(acct['id'], {})
         st = stats.get(acct['id'])
         ms = month_stats.get(acct['id'])
@@ -468,6 +468,12 @@ def handle_get(handler, c, account, path):
         return handler.respond({'platforms': platform_status(handler, c), 'admin': bool(_server(handler).is_admin(account['email']))})
     if path == '/api/usage-limit':
         return handler.respond(usage_limit(handler, c, account))
+    if path in ('/api/admin/view-as/targets', '/api/admin/view-as/log'):
+        if not _server(handler).is_admin(account['email']):
+            return handler.respond({'error': 'Admins only.'}, 403)
+        return handler.respond(view_as_targets(handler, c) if path.endswith('targets') else view_as_log(c))
+    if path == '/api/plan-matrix':
+        return handler.respond(plan_matrix(_server(handler)))
     if path == '/api/affiliate':
         return handler.respond(affiliate_me(handler, c, account))
     if path == '/api/admin/affiliates':
@@ -542,6 +548,10 @@ def handle_post(handler, c, account, aid, path, data):
     m = re.match(r'^/api/scans/([0-9a-f]{32})/retry$', path)
     if m:
         return retry_failed_points(handler, c, account, aid, m.group(1))
+    if path == '/api/admin/view-as/start':
+        if not _server(handler).is_admin(account['email']):
+            return handler.respond({'error': 'Admins only.'}, 403)
+        return view_as_start(handler, c, account, data)
     if path == '/api/affiliate/apply':
         return affiliate_apply(handler, c, account, aid, data)
     if path == '/api/admin/affiliates/status':
@@ -710,3 +720,106 @@ def admin_affiliate_status(handler, c, data):
     c.execute('UPDATE affiliates SET status=? WHERE id=?', (status, aid))
     c.commit()
     return handler.respond({'ok': True})
+
+
+# ---------------------------------------------------------------- Admin "View as" (read-only plan and customer previews)
+SAMPLE_PREFIX = 'viewas-'
+USAGE_LEVELS = {'fresh': 0.0, 'warn': 0.85, 'out': 1.0}
+
+
+def _sample_account(handler, c, plan, usage):
+    srv = _server(handler)
+    email = f'{SAMPLE_PREFIX}{plan}@example.test'
+    acct = c.execute('SELECT * FROM accounts WHERE email=?', (email,)).fetchone()
+    if not acct:
+        aid = hashlib.sha256(email.encode()).hexdigest()[:32]
+        c.execute('INSERT INTO accounts(id,email,password,name) VALUES (?,?,?,?)', (aid, email, 'google:' + _secrets.token_hex(32), f'Sample {srv.PLANS[plan]["name"]} customer'))
+        handler.seed_workspace(c, aid)
+        acct = c.execute('SELECT * FROM accounts WHERE email=?', (email,)).fetchone()
+    aid = acct['id']
+    if acct['plan'] != plan:
+        c.execute('UPDATE accounts SET plan=? WHERE id=?', (plan, aid))
+    # Sample usage is a single filler scan in the sample account, sized to the chosen level.
+    fid = hashlib.sha256(('fill' + aid).encode()).hexdigest()[:32]
+    want = int(srv.PLANS[plan]['credits'] * USAGE_LEVELS[usage])
+    row = c.execute('SELECT credits, created FROM scans WHERE id=?', (fid,)).fetchone()
+    month = _month()
+    if want and not row:
+        b = c.execute('SELECT * FROM businesses WHERE account_id=? ORDER BY rowid LIMIT 1', (aid,)).fetchone()
+        c.execute('INSERT INTO scans(id,account_id,business_id,created,keyword,size,spacing,credits,mode,results,center_lat,center_lng,campaign_id,platform) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                  (fid, aid, b['id'], _now(), 'sample usage', 7, 0.6, want, 'demo', '[]', b['lat'], b['lng'], None, 'google_maps'))
+    elif want and row:
+        c.execute('UPDATE scans SET credits=?, created=? WHERE id=?', (want, _now(), fid))
+    elif row:
+        c.execute('DELETE FROM scans WHERE id=?', (fid,))
+    c.commit()
+    return c.execute('SELECT * FROM accounts WHERE id=?', (aid,)).fetchone()
+
+
+def resolve_view_as(handler, c, header):
+    """Returns (account_row, label) for an X-View-As header, or (None, None). Caller must have checked the viewer is an admin."""
+    srv = _server(handler)
+    parts = (header or '').split(':')
+    if parts[0] == 'plan' and len(parts) >= 2 and parts[1] in srv.PLANS:
+        usage = parts[2] if len(parts) > 2 and parts[2] in USAGE_LEVELS else 'fresh'
+        label = f'{srv.PLANS[parts[1]]["name"]} plan (sample data' + ('' if usage == 'fresh' else ', 85% of credits used' if usage == 'warn' else ', credits used up') + ')'
+        return _sample_account(handler, c, parts[1], usage), label
+    if parts[0] == 'customer' and len(parts) == 2 and re.fullmatch(r'[0-9a-f]{32}', parts[1]):
+        acct = c.execute('SELECT * FROM accounts WHERE id=?', (parts[1],)).fetchone()
+        if acct and not srv.is_admin(acct['email']) and not acct['email'].startswith(SAMPLE_PREFIX):
+            return acct, f'{acct["name"]} ({acct["email"]})'
+    return None, None
+
+
+def plan_matrix(srv):
+    """Single definition of what each plan includes. Admin, View as and the customer Plans page all read this."""
+    rates = getattr(srv, 'CREDITS_PER_POINT', {})
+    matrix = {'rows': [
+        {'label': 'Monthly price', 'values': {k: f"${v['price']:.2f}" for k, v in srv.PLANS.items()}},
+        {'label': 'Monthly credits', 'values': {k: f"{v['credits']:,}" for k, v in srv.PLANS.items()}},
+        {'label': 'Tracked locations', 'values': {k: str(v['locations']) for k, v in srv.PLANS.items()}},
+        {'label': 'Map scan points', 'values': {k: f"{v['credits']:,} (x{rates.get('google_maps', 1)} credit per point)" for k, v in srv.PLANS.items()}},
+        {'label': 'AI scan points', 'values': {k: f"{v['credits'] // max(1, rates.get('ai_mode', 2)):,} (x{rates.get('ai_mode', 2)} credits per point)" for k, v in srv.PLANS.items()}},
+        {'label': 'Platforms', 'values': {k: ', '.join(p['name'] for p in srv.PLATFORMS.values()) for k in srv.PLANS}},
+        {'label': 'Credit packs and auto-refill', 'values': {k: 'Yes' for k in srv.PLANS}},
+        {'label': 'Ranking grids and saved reports', 'values': {k: 'Yes' for k in srv.PLANS}},
+        {'label': 'CSV exports and point insights', 'values': {k: 'Yes' for k in srv.PLANS}},
+        {'label': 'Affiliate program', 'values': {k: 'Yes' for k in srv.PLANS}},
+    ], 'note': 'Read from the same settings the app enforces, so this table and the customer view cannot disagree. Today plans differ only in price, credits and locations.'}
+    return matrix
+
+
+def view_as_targets(handler, c):
+    srv = _server(handler)
+    _ensure_affiliate_tables(c)
+    affs = {r['account_id'] for r in c.execute('SELECT account_id FROM affiliates').fetchall()}
+    out = []
+    for a in c.execute('SELECT id, email, name, plan FROM accounts ORDER BY email').fetchall():
+        if srv.is_admin(a['email']) or a['email'].startswith(SAMPLE_PREFIX) or a['email'].endswith('@example.test'):
+            continue
+        out.append({'id': a['id'], 'name': a['name'], 'email': a['email'], 'plan': a['plan'], 'affiliate': a['id'] in affs})
+    return {'matrix': plan_matrix(srv), 'plans': [{'id': k, 'name': v['name'], 'credits': v['credits'], 'locations': v['locations'], 'price': v['price']} for k, v in srv.PLANS.items()],
+            'customers': out}
+
+
+def view_as_start(handler, c, account, data):
+    header = str((data or {}).get('view', ''))
+    target, label = resolve_view_as(handler, c, header)
+    if not target:
+        return handler.respond({'error': 'Pick a plan or a customer to view.'}, 400)
+    if header.startswith('customer:'):
+        c.execute('INSERT INTO serp_cache(key,created,results) VALUES (?,?,?)',
+                  (f'viewas:{int(time.time())}:{_secrets.token_hex(4)}', time.time(), json.dumps({'at': _now(), 'admin': account['email'], 'target': target['email'], 'label': label})))
+        c.commit()
+    return handler.respond({'ok': True, 'label': label, 'view': header, 'customer': header.startswith('customer:')})
+
+
+def view_as_log(c):
+    rows = c.execute("SELECT results FROM serp_cache WHERE key LIKE ? ORDER BY created DESC LIMIT 50", ('viewas:%',)).fetchall()
+    out = []
+    for r in rows:
+        try:
+            out.append(json.loads(r['results']))
+        except Exception:
+            pass
+    return {'log': out}

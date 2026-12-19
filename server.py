@@ -704,6 +704,11 @@ class Handler(BaseHTTPRequestHandler):
                 account = self.account(c)
                 if not account:
                     return self.respond({'error': 'Please sign in.'}, 401)
+                if self.headers.get('X-View-As') and is_admin(account['email']):
+                    # Admin preview: every read below runs as the chosen sample plan or customer. Writes are refused in do_POST.
+                    account, _ = extras.resolve_view_as(self, c, self.headers.get('X-View-As'))
+                    if not account:
+                        return self.respond({'error': 'That preview is not available.'}, 400)
                 aid = account['id']
                 if path == '/api/state':
                     month = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m')
@@ -744,6 +749,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        if self.headers.get('X-View-As'):
+            return self.respond({'error': 'Read-only preview: nothing was changed. Exit the preview to make changes.'}, 403)
         # JSON-only writes and strict origin checking protect against cross-site requests.
         origin = self.headers.get('Origin')
         host = self.headers.get('Host', '')
