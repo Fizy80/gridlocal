@@ -18,6 +18,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 import provider
 import searchapi
+import extras
 from urllib.parse import urlparse, quote
 import urllib.request
 
@@ -714,6 +715,9 @@ class Handler(BaseHTTPRequestHandler):
                 if path.startswith('/api/scans/'):
                     row = c.execute('SELECT s.*, b.name AS business_name FROM scans s JOIN businesses b ON b.id=s.business_id WHERE s.id=? AND s.account_id=?', (path.split('/')[-1], aid)).fetchone()
                     return self.respond(public_scan(row, True, is_admin(account['email'])) if row else {'error': 'Scan not found.'}, 200 if row else 404)
+                handled = extras.handle_get(self, c, account, path)
+                if handled is not None:
+                    return handled
             return self.respond({'error': 'Not found.'}, 404)
         target = (ROOT / 'static' / (path.lstrip('/') or 'index.html')).resolve()
         if not target.is_relative_to((ROOT/'static').resolve()) or not target.is_file():
@@ -886,6 +890,11 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 size, spacing, lat, lng = scan_config(data,b)
             units = scan_units(platform, size)
+            if data.get('mode', 'live') == 'live' and not data.get('fresh'):
+                cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=CACHE_SECONDS)).isoformat()
+                for old in c.execute("SELECT id,created,keyword,spacing,center_lat,center_lng FROM scans WHERE account_id=? AND business_id=? AND platform=? AND size=? AND mode='live' AND status='complete' AND created>? ORDER BY created DESC LIMIT 20", (aid, b['id'], platform, size, cutoff)).fetchall():
+                    if old['keyword'].strip().casefold() == keyword.strip().casefold() and abs(float(old['spacing'])-float(spacing)) < 1e-6 and abs(float(old['center_lat'])-lat) < 1e-5 and abs(float(old['center_lng'])-lng) < 1e-5:
+                        return self.respond({'id': old['id'], 'cached': True, 'observed_at': old['created'], 'credits': 0}, 200)
             month = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m')
             used = c.execute('SELECT COALESCE(SUM(credits),0) FROM scans WHERE account_id=? AND created LIKE ?', (aid,month+'%')).fetchone()[0]
             left = credit_status(c, a, used)['left']
@@ -999,6 +1008,9 @@ class Handler(BaseHTTPRequestHandler):
             c.execute('UPDATE accounts SET plan=? WHERE id=?', (plan, aid))
             c.commit()
             return self.respond({'ok': True, 'message': 'Demo plan updated. No payment was taken.'})
+        handled = extras.handle_post(self, c, a, aid, path, data)
+        if handled is not None:
+            return handled
         return self.respond({'error': 'Not found.'}, 404)
 
     def seed_workspace(self, c, aid):
