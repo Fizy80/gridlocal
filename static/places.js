@@ -161,8 +161,23 @@
  new MutationObserver(ensureAdd).observe(sel, { childList: true }); ensureAdd();
  const remember = () => { if (sel.value) lastReal = sel.value; };
  ['mousedown', 'focus', 'keydown'].forEach(ev => sel.addEventListener(ev, remember));
+ // Switching to a different business clears the previous business's metrics, map pins and report.
+ const resetResults = () => {
+  if (typeof scan === 'undefined' || !scan || scan.business_id === sel.value) return;
+  clearTimeout(pollTimer); scan = null;
+  GridMap.revision++; GridMap.markers.forEach(m => { m.map = null; }); GridMap.markers = [];
+  const b = state?.businesses.find(x => x.id === sel.value);
+  if (GridMap.map && b) { GridMap.map.setCenter({ lat: b.lat, lng: b.lng }); GridMap.map.setZoom(12); }
+  ['average', 'top3', 'found', 'coverage'].forEach(id => { $(id).textContent = '—'; });
+  $('found-note').textContent = 'Visibility across your search area'; $('coverage-note').textContent = 'Distance between outer grid points';
+  $('map-title').textContent = 'Ranking heatmap'; $('map-subtitle').textContent = ''; $('scan-label').textContent = '';
+  $('data-banner').hidden = true; $('post-scan-report').innerHTML = ''; $('rank-chart').innerHTML = ''; $('row-chart').innerHTML = ''; $('runs-panel').innerHTML = '';
+  $('point-title').textContent = 'A closer look.'; $('point-description').textContent = 'Select a colored point to explore the local results.';
+  $('point-results').innerHTML = '<div class="point-placeholder">⌖</div><p class="muted">Every point tells a different story.</p>';
+ };
+ document.addEventListener('click', e => { if (e.target.closest('button[data-business]')) resetResults(); }); // "Explore location" cards
  sel.addEventListener('change', e => {
-  if (!sel.selectedOptions[0]?.dataset.add) { remember(); return; }
+  if (!sel.selectedOptions[0]?.dataset.add) { remember(); resetResults(); return; }
   e.stopImmediatePropagation();
   const back = [...sel.options].find(o => o.value && o.value === lastReal) || [...sel.options].find(o => o.value);
   sel.value = back ? back.value : '';
