@@ -1,0 +1,12 @@
+{
+  "name": "Vancouver Heat Pump Pro",
+  "address": "418 E Kent Avenue S, Vancouver, BC V5X 2X7",
+  "lat": 49.2066305,
+  "lng": -123.0977107,
+  "place_id": "0x5486753609bc810f:0xd22db579b6a2edfb",
+  "identifier_type": "google_feature_id",
+  "keyword": "heat pump",
+  "size": 3,
+  "spacing": 1,
+  "source": "https://www.google.com/maps/place/Vancouver+Heat+Pump+Pro/data=!4m2!3m1!1s0x0:0xd22db579b6a2edfb"
+}
