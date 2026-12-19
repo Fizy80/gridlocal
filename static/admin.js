@@ -28,7 +28,7 @@
  document.head.append(css);
 
  let data = null, loadedAt = 0, loading = false, sortKey = 'revenue', sortDir = -1, search = '';
- let tab = 'overview', scansData = null, scansLoading = false, scanFilters = { customer: '', status: '', platform: '', mode: '', days: '30' }, openScanData = null;
+ let tab = 'overview', providers = null, econ = null, econLoading = false, scansData = null, scansLoading = false, scanFilters = { customer: '', status: '', platform: '', mode: '', days: '30' }, openScanData = null;
  const PLATFORM_NAMES = { google_maps: 'Google Maps', apple_maps: 'Apple Maps', ai_mode: 'AI Mode', ai_overviews: 'AI Overviews', chatgpt: 'ChatGPT', gemini: 'Gemini' };
  const revenue = c => c.plan_price + c.pack_revenue;
  const sorters = { name: c => c.name.toLowerCase(), plan: c => c.plan_price, packs: c => c.packs, bought: c => c.credits_bought, revenue, usage: c => c.usage_pct, cost: c => c.month_cost, margin: c => c.month_margin, last: c => c.last_scan || '' };
@@ -66,7 +66,7 @@
  }
  function tabs() {
   const t = (id, label) => `<button type="button" class="adm-tab ${tab === id ? 'on' : ''}" data-tab="${id}">${label}</button>`;
-  return `<div class="adm-tabs">${t('overview', 'Overview & customers')}${t('scans', 'Scans')}</div>`;
+  return `<div class="adm-tabs">${t('overview', 'Overview & customers')}${t('scans', 'Scans')}${t('economics', 'Economics')}</div>`;
  }
  function attention(d) {
   const k = d.kpis, items = [];
@@ -75,6 +75,7 @@
   if (neg.length) items.push(`${neg.length} negative-margin customer${neg.length === 1 ? '' : 's'}: ${neg.map(c => esc(c.name)).join(', ')}`);
   const near = d.customers.filter(c => !c.admin && c.usage_pct >= 80);
   if (near.length) items.push(`${near.length} account${near.length === 1 ? '' : 's'} at 80%+ of plan credits: ${near.map(c => esc(c.name) + ' (' + c.usage_pct + '%)').join(', ')}`);
+  (providers || []).filter(p => p.low || !p.ok).forEach(p => items.push(esc(p.name) + ': ' + (p.ok ? esc(p.label) + ' (running low)' : esc(p.error || 'unavailable'))));
   return `<div class="adm-attn ${items.length ? 'bad' : 'ok'}"><strong>${items.length ? 'Needs attention' : 'All clear'}</strong>${items.length ? '<ul>' + items.map(i => '<li>' + i + '</li>').join('') + '</ul>' : ' No failed scans, negative margins or accounts near their credit limit.'}</div>`;
  }
  function csvExport() {
@@ -126,11 +127,29 @@
   const rows = (p.competitors || []).slice(0, 8).map((c, i) => `<li>${i + 1}. ${esc(c.name || '—')}${c.target ? ' <b>(this business)</b>' : ''}</li>`).join('');
   return `<strong>Rank ${p.rank == null ? 'not found' : p.rank}</strong>${p.cached ? ' · from cache' : ''}<ol style="margin:6px 0 0;padding-left:0;list-style:none">${rows || '<li class="muted">No competitor list for this point.</li>'}</ol>`;
  }
+ function providerPanel(list) {
+  if (!list) return '<div class="adm-attn ok" style="background:#f5f5f5;border-color:rgba(13,14,15,.15)">Checking provider balances…</div>';
+  return `<div class="adm-cards" style="margin-bottom:18px">${list.map(p => `<div class="adm-card ${p.low || !p.ok ? 'warn' : ''}"><small>${esc(p.name)} · ${esc(p.serves)}</small><b style="font-size:19px">${p.ok ? esc(p.label) : 'Unavailable'}</b><span>${p.ok ? esc(p.detail || '') : esc(p.error || '')}${p.low ? ' <strong>Running low.</strong>' : ''}</span></div>`).join('')}</div>`;
+ }
+ function econView(d) {
+  if (!d) return '<p class="muted">Loading economics…</p>';
+  const pct = n => n + '%';
+  const plat = d.platforms.map(p => `<tr class="${p.floor_ok ? '' : 'neg'}"><td>${esc(p.name)}</td><td>${p.credits_per_point}</td><td>${p.scans}</td><td>${num(p.credits_charged)}</td><td>${money(p.provider_cost)}</td>
+   <td>${'$' + p.cost_per_point.toFixed(4)}${p.observed ? '' : '<br><small class="muted">published price</small>'}</td><td>${'$' + p.floor_credit_price.toFixed(5)}<br><small class="muted">vs cheapest plan ${'$' + p.cheapest_credit_price.toFixed(5)}</small></td>
+   <td>${p.floor_ok ? '<span class="adm-tag ok">OK</span>' : '<span class="adm-tag">below floor</span>'}</td><td>${p.cache_hits} repeats · ${p.cached_points} cached pts<br><small class="muted">${money(p.saved_cost)} saved</small></td></tr>`).join('');
+  const plans = d.plans.map(p => `<tr class="${p.worst_case_margin_pct < d.min_margin_pct ? 'neg' : ''}"><td>${esc(p.name)}</td><td>${money(p.price)}</td><td>${num(p.credits)}</td><td>${'$' + p.price_per_credit.toFixed(5)}</td><td>${money(p.worst_case_cost)}</td><td><strong>${pct(p.worst_case_margin_pct)}</strong></td></tr>`).join('');
+  return `<h3 style="margin:0 0 8px">Provider balances</h3>${providerPanel(d.providers)}
+   <div class="adm-cards"><div class="adm-card"><small>Saved by the cache</small><b>${money(d.cache.cost_saved)}</b><span>${d.cache.hits} repeat scans · ${num(d.cache.credits_saved)} credits not charged</span></div>
+   <div class="adm-card ${d.failed.scans ? 'warn' : ''}"><small>Failed or partial scans</small><b>${d.failed.scans}</b><span>${d.failed.points} failed points · ${money(d.failed.cost)} provider cost</span></div></div>
+   <h3 style="margin:0 0 8px">Margin by platform (this month)</h3><div style="overflow-x:auto"><table class="adm-table" style="margin-bottom:24px"><thead><tr><th>Platform</th><th>Credits / point</th><th>Live scans</th><th>Credits charged</th><th>Provider cost</th><th>Cost / point</th><th>Floor price / credit (cost + ${d.min_margin_pct}%)</th><th>Floor check</th><th>Cache</th></tr></thead><tbody>${plat}</tbody></table></div>
+   <h3 style="margin:0 0 8px">Margin by plan if every credit is used on the most expensive platform</h3><table class="adm-table" style="max-width:760px"><thead><tr><th>Plan</th><th>Price</th><th>Credits</th><th>Price / credit</th><th>Worst-case cost</th><th>Worst-case margin</th></tr></thead><tbody>${plans}</tbody></table>
+   <p class="adm-note">${esc(d.note)}</p>`;
+ }
  function draw() {
   if (!data) return;
   const focus = document.activeElement && ['adm-search', 'sf-customer'].includes(document.activeElement.id) ? document.activeElement.id : null;
-  const body = tab === 'scans' ? scansView()
-   : attention(data) + cards(data.kpis) + plansTable(data.plans) + customersTable(data.customers) + `<p class="adm-note">${esc(data.note)}</p>`;
+  const body = tab === 'scans' ? scansView() : tab === 'economics' ? econView(econ)
+   : attention(data) + providerPanel(providers) + cards(data.kpis) + plansTable(data.plans) + customersTable(data.customers) + `<p class="adm-note">${esc(data.note)}</p>`;
   section.innerHTML = tabs() + body;
   if (focus) { const i = document.getElementById(focus); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
  }
@@ -142,12 +161,17 @@
   } catch (e) { scansData = { scans: [], totals: { scans: 0, problem: 0, failed_points: 0, cached_points: 0, points: 0, credits: 0, cost: 0 }, limit: 300 }; toast(e.message); }
   finally { scansLoading = false; draw(); }
  }
+ async function loadProviders() { try { providers = (await api('admin/providers')).providers; } catch (e) { providers = []; } draw(); }
+ async function loadEcon() {
+  if (econLoading) return; econLoading = true;
+  try { econ = await api('admin/economics'); providers = econ.providers; } catch (e) { toast(e.message); } finally { econLoading = false; draw(); }
+ }
  let filterTimer = 0;
  const refilter = () => { scansData = null; draw(); clearTimeout(filterTimer); filterTimer = setTimeout(loadScans, 350); };
  section.addEventListener('click', async e => {
   const t = e.target;
   const tabBtn = t.closest('[data-tab]');
-  if (tabBtn) { tab = tabBtn.dataset.tab; openScanData = null; if (tab === 'scans' && !scansData) loadScans(); draw(); return; }
+  if (tabBtn) { tab = tabBtn.dataset.tab; openScanData = null; if (tab === 'scans' && !scansData) loadScans(); if (tab === 'economics') { econ = null; loadEcon(); } draw(); return; }
   const cust = t.closest('[data-customer]');
   if (cust) { e.preventDefault(); scanFilters = { ...scanFilters, customer: cust.dataset.customer, status: '', days: '' }; tab = 'scans'; openScanData = null; refilter(); return; }
   const attn = t.closest('[data-attn]');
@@ -171,7 +195,7 @@
 
  async function load() {
   if (loading) return; loading = true;
-  try { data = await api('admin/overview'); loadedAt = Date.now(); draw(); } catch (e) { section.innerHTML = '<p class="muted">Could not load the admin data. ' + esc(e.message) + '</p>'; } finally { loading = false; }
+  try { data = await api('admin/overview'); loadedAt = Date.now(); draw(); if (!providers) loadProviders(); } catch (e) { section.innerHTML = '<p class="muted">Could not load the admin data. ' + esc(e.message) + '</p>'; } finally { loading = false; }
  }
 
  // Show the nav button for the owner only, and refresh while the section is open.

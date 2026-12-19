@@ -896,6 +896,7 @@ class Handler(BaseHTTPRequestHandler):
                 cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=CACHE_SECONDS)).isoformat()
                 for old in c.execute("SELECT id,created,keyword,spacing,center_lat,center_lng FROM scans WHERE account_id=? AND business_id=? AND platform=? AND size=? AND mode='live' AND status='complete' AND created>? ORDER BY created DESC LIMIT 20", (aid, b['id'], platform, size, cutoff)).fetchall():
                     if old['keyword'].strip().casefold() == keyword.strip().casefold() and abs(float(old['spacing'])-float(spacing)) < 1e-6 and abs(float(old['center_lat'])-lat) < 1e-5 and abs(float(old['center_lng'])-lng) < 1e-5:
+                        extras.record_cache_hit(c, platform, size*size, units)
                         return self.respond({'id': old['id'], 'cached': True, 'observed_at': old['created'], 'credits': 0}, 200)
             month = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m')
             used = c.execute('SELECT COALESCE(SUM(credits),0) FROM scans WHERE account_id=? AND created LIKE ?', (aid,month+'%')).fetchone()[0]

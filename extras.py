@@ -3,8 +3,14 @@
 server.py calls handle_get / handle_post for any /api path it does not know. Return a response
 (the result of handler.respond) when the path is handled, or None to let server.py answer 404.
 """
+import base64
+import datetime as dt
 import json
+import os
 import sys
+import time
+import urllib.error
+import urllib.request
 
 
 def _server(handler):
@@ -174,6 +180,144 @@ def admin_scan_detail(handler, c, scan_id):
     return out
 
 
+# ---- provider balances (cached for a minute so the Admin page cannot hammer the providers) ----
+_BAL = {'at': 0.0, 'data': None}
+LOW_SEARCHES_PCT = 15      # warn when SearchApi.io has under 15% of its monthly searches left
+LOW_DATAFORSEO_USD = 5.0   # warn when the DataForSEO balance is under $5
+
+
+def _get_json(url, headers):
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=8) as response:
+        return json.load(response)
+
+
+def provider_balances():
+    if _BAL['data'] is not None and time.time() - _BAL['at'] < 60:
+        return _BAL['data']
+    out = []
+    # DataForSEO: Google Maps, AI Mode, AI Overviews
+    entry = {'name': 'DataForSEO', 'serves': 'Google Maps, AI Mode, AI Overviews', 'ok': False}
+    if os.environ.get('DATAFORSEO_LOGIN') and os.environ.get('DATAFORSEO_PASSWORD'):
+        try:
+            token = base64.b64encode((os.environ['DATAFORSEO_LOGIN'] + ':' + os.environ['DATAFORSEO_PASSWORD']).encode()).decode()
+            body = _get_json(os.environ.get('DATAFORSEO_ENDPOINT', 'https://api.dataforseo.com') + '/v3/appendix/user_data', {'Authorization': 'Basic ' + token})
+            money = ((body.get('tasks') or [{}])[0].get('result') or [{}])[0].get('money') or {}
+            balance = float(money.get('balance'))
+            entry.update(ok=True, label='Balance $%.2f' % balance, remaining=round(balance, 2), low=balance < LOW_DATAFORSEO_USD,
+                         detail='Warns below $%.0f. DataForSEO has no monthly allowance: it is prepaid credit.' % LOW_DATAFORSEO_USD)
+        except Exception as e:
+            entry['error'] = 'Could not read the balance (%s).' % type(e).__name__
+    else:
+        entry['error'] = 'Not connected.'
+    out.append(entry)
+    # SearchApi.io: Apple Maps (and AI Mode fallback)
+    entry = {'name': 'SearchApi.io', 'serves': 'Apple Maps', 'ok': False}
+    if os.environ.get('SEARCHAPI_API_KEY'):
+        try:
+            body = _get_json('https://www.searchapi.io/api/v1/me', {'Authorization': 'Bearer ' + os.environ['SEARCHAPI_API_KEY']})
+            acct = body.get('account') or {}
+            allowance = int(acct.get('monthly_allowance') or 0)
+            left = int(acct.get('remaining_searches') if acct.get('remaining_searches') is not None else acct.get('remaining_credits') or 0)
+            pct = round(100 * left / allowance) if allowance else None
+            low = left <= 0 or (pct is not None and pct < LOW_SEARCHES_PCT)
+            entry.update(ok=True, label='%s of %s searches left' % (format(left, ','), format(allowance, ',')), remaining=left, low=low,
+                         detail='Warns below %d%% left.%s' % (LOW_SEARCHES_PCT, ' Used up for the month: Apple Maps scans will fail until the plan is upgraded.' if left <= 0 else ''))
+        except Exception as e:
+            entry['error'] = 'Could not read the balance (%s).' % type(e).__name__
+    else:
+        entry['error'] = 'Not connected.'
+    out.append(entry)
+    _BAL.update(at=time.time(), data=out)
+    return out
+
+
+# ---- cache savings (scan-level cache hits are counted as they happen) ----
+def _stats_key():
+    return 'stats:cache:' + dt.datetime.now(dt.timezone.utc).strftime('%Y-%m')
+
+
+def record_cache_hit(c, platform, points, credits):
+    """Called by server.py when a repeat scan is served from the 24h cache."""
+    try:
+        row = c.execute('SELECT results FROM serp_cache WHERE key=?', (_stats_key(),)).fetchone()
+        st = json.loads(row['results']) if row else {}
+        p = st.setdefault(platform, {'hits': 0, 'points': 0, 'credits': 0})
+        p['hits'] += 1; p['points'] += int(points); p['credits'] += int(credits)
+        c.execute('INSERT INTO serp_cache(key,created,results) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET created=excluded.created, results=excluded.results',
+                  (_stats_key(), time.time(), json.dumps(st)))
+        c.commit()
+    except Exception:
+        pass   # statistics must never break a scan
+
+
+DEFAULT_POINT_COST = {'google_maps': 0.002, 'apple_maps': 0.002, 'ai_mode': 0.004, 'ai_overviews': 0.004}
+MIN_MARGIN_PCT = 30   # default floor: every credit must sell for at least cost + 30%
+
+
+def admin_economics(handler, c):
+    srv = _server(handler)
+    month = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m')
+    plans = srv.PLANS
+    per_credit = {pid: p['price'] / p['credits'] for pid, p in plans.items() if p.get('credits')}
+    cheapest = min(per_credit.values()) if per_credit else 0.0
+    # Month totals per platform from live scans of paying customers (the owner's own scans earn nothing).
+    owner_ids = {r['id'] for r in c.execute('SELECT id, email FROM accounts').fetchall() if srv.is_admin(r['email'])}
+    plats = {}
+    failed_cost, failed_points, problem_scans = 0.0, 0, 0
+    for row in c.execute("SELECT account_id, platform, status, credits, cost, results FROM scans WHERE created LIKE ? AND mode='live'", (month + '%',)).fetchall():
+        plat = row['platform'] or 'google_maps'
+        rec = plats.setdefault(plat, {'scans': 0, 'points': 0, 'ok_points': 0, 'cached_points': 0, 'credits': 0, 'cost': 0.0, 'paid_credits': 0})
+        try:
+            pts = json.loads(row['results'])
+        except ValueError:
+            pts = []
+        done = [p for p in pts if p.get('status') == 'complete']
+        rec['scans'] += 1; rec['points'] += len(pts); rec['ok_points'] += len(done)
+        rec['cached_points'] += sum(1 for p in done if p.get('cached'))
+        rec['credits'] += int(row['credits'] or 0); rec['cost'] += float(row['cost'] or 0)
+        if row['account_id'] not in owner_ids:
+            rec['paid_credits'] += int(row['credits'] or 0)
+        if row['status'] in ('failed', 'partial', 'interrupted'):
+            problem_scans += 1; failed_cost += float(row['cost'] or 0); failed_points += len(pts) - len(done)
+    try:
+        crow = c.execute('SELECT results FROM serp_cache WHERE key=?', (_stats_key(),)).fetchone()
+        cache = json.loads(crow['results']) if crow else {}
+    except ValueError:
+        cache = {}
+    rows, saved_cost, saved_credits, saved_hits = [], 0.0, 0, 0
+    for plat, rate in srv.CREDITS_PER_POINT.items():
+        rec = plats.get(plat, {'scans': 0, 'points': 0, 'ok_points': 0, 'cached_points': 0, 'credits': 0, 'cost': 0.0, 'paid_credits': 0})
+        paid_pts = rec['ok_points'] - rec['cached_points']
+        cost_pt = rec['cost'] / paid_pts if paid_pts > 0 and rec['cost'] > 0 else DEFAULT_POINT_COST.get(plat, 0.002)
+        floor_credit = cost_pt / rate * (1 + MIN_MARGIN_PCT / 100)
+        revenue = rec['paid_credits'] * cheapest
+        ch = cache.get(plat, {})
+        s_cost = ch.get('points', 0) * cost_pt + rec['cached_points'] * cost_pt
+        saved_cost += s_cost; saved_credits += int(ch.get('credits', 0)); saved_hits += int(ch.get('hits', 0))
+        rows.append({'platform': plat, 'name': srv.PLATFORMS[plat]['name'], 'credits_per_point': rate, 'scans': rec['scans'],
+                     'points': rec['points'], 'credits_charged': rec['credits'], 'provider_cost': round(rec['cost'], 4),
+                     'cost_per_point': round(cost_pt, 5), 'observed': paid_pts > 0 and rec['cost'] > 0,
+                     'revenue_at_cheapest': round(revenue, 2), 'margin': round(revenue - rec['cost'], 2),
+                     'floor_credit_price': round(floor_credit, 5), 'cheapest_credit_price': round(cheapest, 5),
+                     'floor_ok': cheapest >= floor_credit,
+                     'cache_hits': int(ch.get('hits', 0)), 'cached_points': rec['cached_points'], 'saved_cost': round(s_cost, 2)})
+    by_plan = []
+    for pid, p in plans.items():
+        by_plan.append({'id': pid, 'name': p['name'], 'price': p['price'], 'credits': p['credits'],
+                        'price_per_credit': round(p['price'] / p['credits'], 5),
+                        'worst_case_cost': round(max((p['credits'] / r['credits_per_point']) * r['cost_per_point'] for r in rows if r['credits_per_point']) if rows else 0, 2)})
+    for bp in by_plan:   # most expensive platform used for every credit, as a share of the price
+        bp['worst_case_margin_pct'] = round(100 * (bp['price'] - bp['worst_case_cost']) / bp['price']) if bp['price'] else 0
+    return {'platforms': rows, 'plans': by_plan, 'min_margin_pct': MIN_MARGIN_PCT,
+            'cache': {'hits': saved_hits, 'credits_saved': saved_credits, 'cost_saved': round(saved_cost, 2)},
+            'failed': {'scans': problem_scans, 'points': failed_points, 'cost': round(failed_cost, 4)},
+            'providers': provider_balances(),
+            'note': 'Month to date, live scans only. Revenue is credits charged by paying customers at the cheapest plan price per credit, a conservative estimate. '
+                    'Cost per point is what the provider actually billed this month, or the published price when there is not enough data yet. '
+                    'Cache savings count repeat scans and points served without a provider call.'}
+
+
 def handle_get(handler, c, account, path):
     if path == '/api/admin/customers':
         if not _server(handler).is_admin(account['email']):
@@ -186,6 +330,14 @@ def handle_get(handler, c, account, path):
             return handler.respond(admin_scans(handler, c))
         detail = admin_scan_detail(handler, c, path.rsplit('/', 1)[-1])
         return handler.respond(detail) if detail else handler.respond({'error': 'Scan not found.'}, 404)
+    if path == '/api/admin/providers':
+        if not _server(handler).is_admin(account['email']):
+            return handler.respond({'error': 'Admins only.'}, 403)
+        return handler.respond({'providers': provider_balances()})
+    if path == '/api/admin/economics':
+        if not _server(handler).is_admin(account['email']):
+            return handler.respond({'error': 'Admins only.'}, 403)
+        return handler.respond(admin_economics(handler, c))
     if path == '/api/admin/overview':
         if not _server(handler).is_admin(account['email']):
             return handler.respond({'error': 'Admins only.'}, 403)
