@@ -846,8 +846,8 @@ def plan_matrix(srv):
     """Single definition of what each plan includes. Admin, View as and the customer Plans page all read this."""
     rates = getattr(srv, 'CREDITS_PER_POINT', {})
     matrix = {'rows': [
-        {'label': 'Monthly price', 'values': {k: f"${v['price']:.2f}" for k, v in srv.PLANS.items()}},
-        {'label': 'Annual price', 'values': {k: f"${v['annual_price']:.2f} a year (${v['annual_monthly']:.2f} a month, save ${v['annual_saving']:.2f})" for k, v in srv.PLANS.items()}},
+        {'label': 'Monthly price (USD)', 'values': {k: f"${v['price']:.2f} USD" for k, v in srv.PLANS.items()}},
+        {'label': 'Annual price (USD)', 'values': {k: f"${v['annual_price']:.2f} USD a year (${v['annual_monthly']:.2f} a month, save ${v['annual_saving']:.2f})" for k, v in srv.PLANS.items()}},
         {'label': 'Monthly credits', 'values': {k: f"{v['credits']:,}" for k, v in srv.PLANS.items()}},
         {'label': 'Tracked locations', 'values': {k: str(v['locations']) for k, v in srv.PLANS.items()}},
         {'label': 'Map scan points', 'values': {k: f"{v['credits'] // rates.get('google_maps', 1):,} points ({rates.get('google_maps', 1)} credits per point)" for k, v in srv.PLANS.items()}},

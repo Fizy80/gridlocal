@@ -31,14 +31,14 @@
    return `<tr><th scope="row">${esc(g.name)} <small class="muted">vs Local Falcon ${esc(lf.name)}</small></th><td><strong>${money(g.annual_price)}</strong>/yr</td><td>${money(lf.annual)}/yr</td><td class="lf-save">Save ${money(save)}/yr (${pct}%)</td></tr>`;
   }).join('');
   const html = `<h2 style="margin:0 0 6px">How Gridlocal compares with Local Falcon</h2>
-   <p class="muted" style="font-size:12.5px;margin:0 0 12px">Monthly plans, side by side. Local Falcon prices checked on ${CHECKED} at localfalcon.com/pricing and may have changed since.</p>
+   <p class="muted" style="font-size:12.5px;margin:0 0 12px">Monthly plans, side by side. All prices in US dollars (USD). Local Falcon prices checked on ${CHECKED} at localfalcon.com/pricing and may have changed since. Local Falcon shows a $ sign without naming a currency, so we treat its prices as USD.</p>
    <div style="overflow-x:auto"><table class="lf-table" style="width:100%;border-collapse:collapse;font-size:13.5px">
-   <thead><tr><th></th><th>Gridlocal</th><th>Local Falcon</th><th>Your saving</th><th>Gridlocal credits</th><th>Local Falcon credits</th><th>Google Maps points per $</th></tr></thead>
+   <thead><tr><th></th><th>Gridlocal (USD)</th><th>Local Falcon (USD)</th><th>Your saving</th><th>Gridlocal credits</th><th>Local Falcon credits</th><th>Google Maps points per $</th></tr></thead>
    <tbody>${rows}</tbody></table></div>
    <p class="muted" style="font-size:12px;margin:10px 0 0">Gridlocal gives you more credits, and each one is worth less: a map point costs ${rateFor('google_maps')} credits here and 1 at Local Falcon (we assume 1 credit per point there). The last column is the fair comparison: how many Google Maps grid points each dollar buys. AI points cost ${rateFor('ai_mode')} credits here.</p>
    <h3 style="margin:22px 0 6px">Annual plans</h3>
    <p class="muted" style="font-size:12.5px;margin:0 0 12px">Local Falcon annual prices checked on ${CHECKED}. Gridlocal annual is 20% off our monthly price, with the same credits every month.</p>
-   <div style="overflow-x:auto"><table class="lf-table" style="width:100%;border-collapse:collapse;font-size:13.5px"><thead><tr><th></th><th>Gridlocal annual</th><th>Local Falcon annual</th><th>Your saving</th></tr></thead><tbody>${arows}</tbody></table></div>`;
+   <div style="overflow-x:auto"><table class="lf-table" style="width:100%;border-collapse:collapse;font-size:13.5px"><thead><tr><th></th><th>Gridlocal annual (USD)</th><th>Local Falcon annual (USD)</th><th>Your saving</th></tr></thead><tbody>${arows}</tbody></table></div>`;
   if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
   box.hidden = false;
   box.querySelectorAll('th,td').forEach(c => { c.style.cssText += ';text-align:left;padding:9px 12px;border-bottom:1px solid rgba(13,14,15,.1)'; });

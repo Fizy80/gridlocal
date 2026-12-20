@@ -7,7 +7,7 @@
  // Demo plan switches carry the chosen billing interval.
  const baseApi = window.api;
  window.api = function (path, body) { if (path === 'demo-plan' && body && !body.interval) body = { ...body, interval: pick() }; return baseApi.call(this, path, body); };
- const SKIP = ['Monthly price', 'Annual price', 'Platforms', 'Credit packs and auto-refill', 'Affiliate program'];
+ const SKIP = ['Monthly price (USD)', 'Annual price (USD)', 'Platforms', 'Credit packs and auto-refill', 'Affiliate program'];
  const fmt = (label, v) => label === 'Monthly credits' ? `${v} scan credits / month` : label === 'Tracked locations' ? `Up to ${v} business locations` : label === 'Map scan points' ? `Map scans: up to ${v}` : label === 'AI scan points' ? `AI scans: up to ${v}` : label + (v === 'Yes' ? '' : ': ' + v);
  async function apply() {
   const host = document.getElementById('plans');
@@ -32,10 +32,10 @@
    price.insertAdjacentHTML('afterend', lines);
    const pl = state.plans[id];
    if (pick() === 'annual' && pl.annual_price) {
-    price.innerHTML = `${money(pl.annual_monthly)}<small> / month</small>`;
-    price.insertAdjacentHTML('afterend', `<p><strong>Billed ${money(pl.annual_price)} a year</strong> <span class="adm-tag ok" style="background:#e6f4ea;color:#1e8e3e;padding:2px 8px;border-radius:99px;font-size:12px">Save 20%</span></p><p style="color:#1e8e3e;font-weight:600">Save ${money(pl.annual_saving)} a year</p>`);
+    price.innerHTML = `${money(pl.annual_monthly)}<small> USD / month</small>`;
+    price.insertAdjacentHTML('afterend', `<p><strong>Billed ${money(pl.annual_price)} USD a year</strong> <span class="adm-tag ok" style="background:#e6f4ea;color:#1e8e3e;padding:2px 8px;border-radius:99px;font-size:12px">Save 20%</span></p><p style="color:#1e8e3e;font-weight:600">Save ${money(pl.annual_saving)} USD a year</p>`);
    } else if (pl.annual_price) {
-    price.insertAdjacentHTML('afterend', `<p class="muted" style="font-size:12.5px">or ${money(pl.annual_monthly)}/mo billed yearly (save ${money(pl.annual_saving)})</p>`);
+    price.insertAdjacentHTML('afterend', `<p class="muted" style="font-size:12.5px">or ${money(pl.annual_monthly)} USD/mo billed yearly (save ${money(pl.annual_saving)})</p>`);
    }
    const here = state.account.plan === id;
    if (!state.live_ready) {

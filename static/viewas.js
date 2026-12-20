@@ -56,7 +56,7 @@
  }
  function draw() {
   if (!data) { section.innerHTML = '<p class="muted">Loading…</p>'; return; }
-  const plans = data.plans.map(p => `<div class="va-card"><h4>${E(p.name)} <span class="va-tag">sample data</span></h4><p>$${p.price.toFixed(2)}/mo · ${p.credits.toLocaleString()} credits · ${p.locations} locations</p><select data-usage="${E(p.id)}"><option value="fresh">Fresh month</option><option value="warn">85% of credits used (warnings)</option><option value="out">Credits used up</option></select><button type="button" class="primary" data-vaplan="${E(p.id)}">View as ${E(p.name)}</button></div>`).join('');
+  const plans = data.plans.map(p => `<div class="va-card"><h4>${E(p.name)} <span class="va-tag">sample data</span></h4><p>$${p.price.toFixed(2)} USD/mo · ${p.credits.toLocaleString()} credits · ${p.locations} locations</p><select data-usage="${E(p.id)}"><option value="fresh">Fresh month</option><option value="warn">85% of credits used (warnings)</option><option value="out">Credits used up</option></select><button type="button" class="primary" data-vaplan="${E(p.id)}">View as ${E(p.name)}</button></div>`).join('');
   const m = data.matrix, ids = data.plans;
   const matrix = `<div class="va-box"><h3 style="margin-top:0">What each plan includes</h3><table class="va-tbl"><thead><tr><th></th>${ids.map(p => `<th>${E(p.name)}</th>`).join('')}</tr></thead><tbody>${m.rows.map(r => `<tr><td><b>${E(r.label)}</b></td>${ids.map(p => `<td>${E(r.values[p.id])}</td>`).join('')}</tr>`).join('')}</tbody></table><p class="muted" style="font-size:12px;margin:8px 0 0">${E(m.note)} There is no free or trial plan yet.</p></div>`;
   const q = search.toLowerCase();
