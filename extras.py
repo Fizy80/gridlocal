@@ -14,8 +14,13 @@ import urllib.error
 import urllib.request
 
 
+SERVER = None   # set by server.py at import: the module object that defines Handler, PLANS, is_admin...
+
+
 def _server(handler):
-    """The running server module (named 'server' on Vercel, '__main__' when run directly)."""
+    """The module that defines Handler. On Vercel the handler's __module__ can be the runtime wrapper, not 'server', so server.py registers itself."""
+    if SERVER is not None:
+        return SERVER
     return sys.modules[type(handler).__module__]
 
 

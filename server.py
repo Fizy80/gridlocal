@@ -19,6 +19,18 @@ from concurrent.futures import ThreadPoolExecutor
 import provider
 import searchapi
 import extras
+
+
+class _ModuleProxy:
+    """Lets extras.py reach this module's names (PLANS, is_admin, ...) whatever name the host runtime loaded it under."""
+    def __getattr__(self, name):
+        try:
+            return globals()[name]
+        except KeyError:
+            raise AttributeError(name)
+
+
+extras.SERVER = _ModuleProxy()
 from urllib.parse import urlparse, quote
 import urllib.request
 
