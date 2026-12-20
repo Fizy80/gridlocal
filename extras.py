@@ -473,6 +473,18 @@ def handle_get(handler, c, account, path):
         return handler.respond({'platforms': platform_status(handler, c), 'admin': bool(_server(handler).is_admin(account['email']))})
     if path == '/api/usage-limit':
         return handler.respond(usage_limit(handler, c, account))
+    if path == '/api/admin/llm-test':
+        if not _server(handler).is_admin(account['email']):
+            return handler.respond({'error': 'Admins only.'}, 403)
+        from urllib.parse import urlparse, parse_qs
+        q = parse_qs(urlparse(handler.path).query)
+        try:
+            if q.get('locations'):
+                return handler.respond(llm_test_locations((q.get('q') or [''])[0]))
+            r = llm_test_collect(handler, c, re.sub(r'[^0-9a-f]', '', (q.get('id') or [''])[0])[:12])
+            return handler.respond(r, 404 if r.get('error') else 200)
+        except ValueError as e:
+            return handler.respond({'error': str(e)}, 502)
     if path in ('/api/admin/view-as/targets', '/api/admin/view-as/log'):
         if not _server(handler).is_admin(account['email']):
             return handler.respond({'error': 'Admins only.'}, 403)
@@ -553,6 +565,10 @@ def handle_post(handler, c, account, aid, path, data):
     m = re.match(r'^/api/scans/([0-9a-f]{32})/retry$', path)
     if m:
         return retry_failed_points(handler, c, account, aid, m.group(1))
+    if path == '/api/admin/llm-test/start':
+        if not _server(handler).is_admin(account['email']):
+            return handler.respond({'error': 'Admins only.'}, 403)
+        return llm_test_start(handler, c, account, data)
     if path == '/api/admin/view-as/start':
         if not _server(handler).is_admin(account['email']):
             return handler.respond({'error': 'Admins only.'}, 403)
@@ -832,3 +848,96 @@ def view_as_log(c):
         except Exception:
             pass
     return {'log': out}
+
+
+# ---------------------------------------------------------------- Admin AI platform test (ChatGPT / Gemini through DataForSEO's scraper API)
+LLM_BASE = {'chatgpt': '/v3/ai_optimization/chat_gpt/llm_scraper', 'gemini': '/v3/ai_optimization/gemini/llm_scraper'}
+
+
+def _dfs_get(path):
+    login, pw = os.environ.get('DATAFORSEO_LOGIN'), os.environ.get('DATAFORSEO_PASSWORD')
+    if not (login and pw):
+        raise ValueError('DataForSEO is not connected.')
+    token = base64.b64encode((login + ':' + pw).encode()).decode()
+    req = urllib.request.Request('https://api.dataforseo.com' + path, headers={'Authorization': 'Basic ' + token})
+    try:
+        with urllib.request.urlopen(req, timeout=25) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raise ValueError(f'DataForSEO returned HTTP {e.code}.') from None
+    except Exception:
+        raise ValueError('DataForSEO could not be reached.') from None
+
+
+def llm_test_locations(query):
+    data = _dfs_get(LLM_BASE['chatgpt'] + '/locations/ca')
+    rows = ((data.get('tasks') or [{}])[0].get('result')) or []
+    q = (query or '').lower()
+    hit = [{'name': r.get('location_name'), 'type': r.get('location_type'), 'code': r.get('location_code')} for r in rows if not q or q in str(r.get('location_name', '')).lower()]
+    return {'total_canada_locations': len(rows), 'types': sorted({str(r.get('location_type')) for r in rows}), 'matches': hit[:25]}
+
+
+def llm_test_start(handler, c, account, data):
+    srv = _server(handler)
+    if not srv.provider.configured():
+        return handler.respond({'error': 'DataForSEO is not connected.'}, 503)
+    last = c.execute("SELECT created FROM serp_cache WHERE key LIKE ? ORDER BY created DESC LIMIT 1", ('llmtest:%',)).fetchone()
+    if last and time.time() - float(last['created']) < 120:
+        return handler.respond({'error': 'A test was started less than 2 minutes ago. Check its results first.'}, 429)
+    keyword = str((data or {}).get('keyword') or '').strip()[:120]
+    location = str((data or {}).get('location') or 'Canada').strip()[:120]
+    runs = max(1, min(3, int((data or {}).get('runs') or 3)))
+    if len(keyword) < 2:
+        return handler.respond({'error': 'Enter a search keyword.'}, 400)
+    tasks, spent = [], 0.0
+    for platform, base in LLM_BASE.items():
+        for _ in range(runs):
+            try:
+                payload = srv.provider.request(base + '/task_post', {'keyword': keyword, 'location_name': location, 'language_code': 'en', 'force_web_search': True, 'priority': 2, 'tag': platform}, 25)
+                t = (payload.get('tasks') or [{}])[0]
+            except Exception as e:
+                tasks.append({'platform': platform, 'error': str(e)[:200]})
+                continue
+            if t.get('status_code') != 20100:
+                tasks.append({'platform': platform, 'error': f"{t.get('status_code')}: {t.get('status_message')}"[:200]})
+                continue
+            spent += float(t.get('cost') or 0)
+            tasks.append({'platform': platform, 'task_id': t.get('id'), 'cost': float(t.get('cost') or 0)})
+    tid = _secrets.token_hex(6)
+    c.execute('INSERT INTO serp_cache(key,created,results) VALUES (?,?,?)', (f'llmtest:{tid}', time.time(), json.dumps({'keyword': keyword, 'location': location, 'business': str((data or {}).get('business') or '')[:120], 'tasks': tasks})))
+    c.commit()
+    return handler.respond({'id': tid, 'keyword': keyword, 'location': location, 'posted_cost': round(spent, 4), 'tasks': tasks})
+
+
+def llm_test_collect(handler, c, tid):
+    row = c.execute('SELECT results FROM serp_cache WHERE key=?', (f'llmtest:{tid}',)).fetchone()
+    if not row:
+        return {'error': 'Test not found.'}
+    meta = json.loads(row['results'])
+    biz = re.sub(r'\W+', ' ', meta.get('business', '').lower()).strip()
+    out, total = [], 0.0
+    for t in meta['tasks']:
+        if t.get('error') or not t.get('task_id'):
+            out.append({'platform': t['platform'], 'state': 'failed to start', 'error': t.get('error')})
+            continue
+        try:
+            d = _dfs_get(LLM_BASE[t['platform']] + '/task_get/advanced/' + t['task_id'])
+        except ValueError as e:
+            out.append({'platform': t['platform'], 'state': 'check failed', 'error': str(e)})
+            continue
+        task = (d.get('tasks') or [{}])[0]
+        code = task.get('status_code')
+        res = ((task.get('result')) or [None])[0]
+        if code != 20000 or not res:
+            out.append({'platform': t['platform'], 'state': 'still running' if code in (40601, 40602, 20100) else f"{code}: {task.get('status_message')}"})
+            continue
+        cost = float(task.get('cost') or t.get('cost') or 0)
+        total += cost
+        md = str(res.get('markdown') or '')
+        items = res.get('items') or []
+        kinds = sorted({str(i.get('type')) for i in items if isinstance(i, dict)})
+        text = re.sub(r'\W+', ' ', md.lower())
+        out.append({'platform': t['platform'], 'state': 'done', 'cost': cost, 'sources': len(res.get('sources') or []), 'brands': len(res.get('brand_entities') or []),
+                    'item_types': kinds, 'has_local_businesses': any('local_business' in k for k in kinds),
+                    'mentions_business': bool(biz and len(biz) >= 4 and biz in text), 'excerpt': md[:360]})
+    return {'keyword': meta['keyword'], 'location': meta['location'], 'results': out, 'cost_so_far': round(total, 4)}

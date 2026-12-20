@@ -64,9 +64,33 @@
   return `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px"><h3 style="margin:0">Customers</h3><span style="display:flex;gap:8px;flex-wrap:wrap"><input id="adm-search" placeholder="Search name or email" value="${esc(search)}" style="padding:8px 12px;width:240px;max-width:100%"><button type="button" class="secondary small" id="adm-csv">Export CSV</button></span></div>
    <div style="overflow-x:auto"><table class="adm-table"><thead><tr>${th('name', 'Customer')}${th('plan', 'Plan')}${th('packs', 'Packs')}${th('bought', 'Credits bought')}${th('revenue', 'Revenue')}${th('usage', 'Credits used (month)')}${th('cost', 'Provider cost (month)')}${th('margin', 'Margin (month)')}${th('last', 'Scans · last')}</tr></thead><tbody>${body || '<tr><td colspan="9" class="muted">No customers match.</td></tr>'}</tbody></table></div>`;
  }
+
+ // ChatGPT / Gemini test through DataForSEO's scraper API: a few real lookups, never part of customer scans.
+ let aiTest = { id: '', res: null, loc: null, busy: false, msg: '' };
+ function aiTestView() {
+  const a = aiTest, r = a.res;
+  const rows = r ? r.results.map(x => `<tr><td>${esc(x.platform)}</td><td>${esc(x.state)}${x.error ? ' · ' + esc(x.error) : ''}</td><td>${x.cost != null ? '$' + x.cost.toFixed(4) : '—'}</td><td>${x.sources ?? '—'}</td><td>${x.mentions_business == null ? '—' : x.mentions_business ? 'yes' : 'no'}</td><td>${x.has_local_businesses == null ? '—' : x.has_local_businesses ? 'yes' : 'no'}</td><td><small>${esc((x.item_types || []).join(', '))}</small><br><small class="muted">${esc(x.excerpt || '')}</small></td></tr>`).join('') : '';
+  const loc = a.loc ? `<p class="adm-note">Canada locations available: ${a.loc.total_canada_locations}. Types: ${esc((a.loc.types || []).join(', '))}. ${a.loc.matches.length ? 'Matches: ' + a.loc.matches.map(m => esc(m.name) + ' (' + esc(m.type) + ')').join('; ') : 'No match for that search.'}</p>` : '';
+  return `<div class="adm-attn ok" style="background:#f5f5f5;border-color:rgba(13,14,15,.15)"><strong>Test ChatGPT and Gemini lookups.</strong> Runs 3 lookups on each platform on DataForSEO's queue (about $0.0024 each, $0.015 in total, up to 5 minutes). This is not available to customers.</div>
+  <div class="adm-filters"><input id="ai-kw" placeholder="Keyword, e.g. emergency dentist" value="emergency dentist"><input id="ai-loc" placeholder="Location, e.g. Canada" value="Canada"><input id="ai-biz" placeholder="Business name to look for (optional)"><button type="button" class="primary" id="ai-start" ${a.busy ? 'disabled' : ''}>Start test</button><button type="button" class="secondary" id="ai-check" ${a.id ? '' : 'disabled'}>Check results</button><button type="button" class="secondary" id="ai-locs">List Canada locations</button></div>
+  ${a.msg ? `<p class="adm-note">${esc(a.msg)}</p>` : ''}${loc}
+  ${r ? `<h3 style="margin:12px 0 8px">${esc(r.keyword)} · ${esc(r.location)} · cost so far $${r.cost_so_far.toFixed(4)}</h3><div style="overflow-x:auto"><table class="adm-table"><thead><tr><th>Platform</th><th>State</th><th>Cost</th><th>Sources</th><th>Names business</th><th>Local businesses</th><th>Result types and excerpt</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}`;
+ }
+ async function aiAction(kind) {
+  const v = id => (document.getElementById(id) || {}).value || '';
+  const keep = { kw: v('ai-kw'), loc: v('ai-loc'), biz: v('ai-biz') };
+  aiTest.busy = true; aiTest.msg = 'Working…'; draw();
+  try {
+   if (kind === 'start') { const r = await api('admin/llm-test/start', { keyword: keep.kw, location: keep.loc, business: keep.biz, runs: 3 }); aiTest.id = r.id; aiTest.res = null; aiTest.msg = `Started ${r.tasks.filter(t => t.task_id).length} lookups (posted cost $${r.posted_cost}). ${r.tasks.filter(t => t.error).map(t => t.platform + ': ' + t.error).join(' | ')} Wait a few minutes, then press Check results.`; }
+   if (kind === 'check') { aiTest.res = await api('admin/llm-test?id=' + aiTest.id); aiTest.msg = ''; }
+   if (kind === 'locs') { aiTest.loc = await api('admin/llm-test?locations=1&q=' + encodeURIComponent(keep.loc === 'Canada' ? '' : keep.loc)); aiTest.msg = ''; }
+  } catch (e) { aiTest.msg = e.message; }
+  aiTest.busy = false; draw();
+  const set = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; }; set('ai-kw', keep.kw); set('ai-loc', keep.loc); set('ai-biz', keep.biz);
+ }
  function tabs() {
   const t = (id, label) => `<button type="button" class="adm-tab ${tab === id ? 'on' : ''}" data-tab="${id}">${label}</button>`;
-  return `<div class="adm-tabs">${t('overview', 'Overview & customers')}${t('scans', 'Scans')}${t('economics', 'Economics')}</div>`;
+  return `<div class="adm-tabs">${t('overview', 'Overview & customers')}${t('scans', 'Scans')}${t('economics', 'Economics')}${t('aitest', 'AI platform test')}</div>`;
  }
  function attention(d) {
   const k = d.kpis, items = [];
@@ -162,7 +186,7 @@
  function draw() {
   if (!data) return;
   const focus = document.activeElement && ['adm-search', 'sf-customer'].includes(document.activeElement.id) ? document.activeElement.id : null;
-  const body = tab === 'scans' ? scansView() : tab === 'economics' ? econView(econ)
+  const body = tab === 'scans' ? scansView() : tab === 'aitest' ? aiTestView() : tab === 'economics' ? econView(econ)
    : attention(data) + providerPanel(providers) + cards(data.kpis) + plansTable(data.plans) + customersTable(data.customers) + `<p class="adm-note">${esc(data.note)}</p>`;
   section.innerHTML = tabs() + body;
   if (focus) { const i = document.getElementById(focus); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
@@ -186,6 +210,9 @@
   const t = e.target;
   const tabBtn = t.closest('[data-tab]');
   if (tabBtn) { tab = tabBtn.dataset.tab; openScanData = null; if (tab === 'scans' && !scansData) loadScans(); if (tab === 'economics') { econ = null; loadEcon(); } draw(); return; }
+  if (t.id === 'ai-start') return aiAction('start');
+  if (t.id === 'ai-check') return aiAction('check');
+  if (t.id === 'ai-locs') return aiAction('locs');
   const openAs = t.closest('[data-openas]');
   if (openAs) {
    e.preventDefault(); openAs.disabled = true;
