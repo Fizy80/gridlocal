@@ -52,6 +52,11 @@ CREDIT_SCALE = 2
 PLANS = {'starter': {'name': 'Starter', 'credits': 6000 * CREDIT_SCALE, 'locations': 3, 'price': 19.99},
          'growth': {'name': 'Growth', 'credits': 12000 * CREDIT_SCALE, 'locations': 15, 'price': 39.99},
          'agency': {'name': 'Agency', 'credits': 25000 * CREDIT_SCALE, 'locations': 100, 'price': 79.99}}
+ANNUAL_DISCOUNT_PCT = 20   # annual billing: 12 months for 80% of the monthly price. Credits are still granted monthly, never as a lump sum.
+for _p in PLANS.values():
+    _p['annual_price'] = round(_p['price'] * 12 * (1 - ANNUAL_DISCOUNT_PCT / 100), 2)
+    _p['annual_monthly'] = round(_p['annual_price'] / 12, 2)
+    _p['annual_saving'] = round(_p['price'] * 12 - _p['annual_price'], 2)
 # 'grid' platforms are scanned point by point on a map; 'city' platforms (chat assistants) are
 # repeated runs for one city, because they cannot be located to a grid point.
 PLATFORMS = {'google_maps': {'name': 'Google Maps', 'kind': 'grid', 'live': True},
@@ -444,6 +449,15 @@ def save_ledger(c, aid, ledger):
     c.execute('INSERT INTO serp_cache(key,created,results) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET created=excluded.created, results=excluded.results',
               (ledger_key(aid), time.time(), json.dumps(ledger)))
 
+def billing_of(c, aid):
+    """How an account pays: monthly (default) or annual, and since when. Kept beside the credit ledger."""
+    row = c.execute('SELECT results FROM serp_cache WHERE key=?', ('billing:' + aid,)).fetchone()
+    try:
+        b = json.loads(row['results']) if row else {}
+    except Exception:
+        b = {}
+    return {'interval': 'annual' if b.get('interval') == 'annual' else 'monthly', 'since': b.get('since')}
+
 def credit_status(c, account, used):
     """Plan credits reset every month. Bought credits roll over and are only used once that month's plan credits run out,
     so what they have used is the overflow of each month since the first purchase."""
@@ -794,7 +808,7 @@ class Handler(BaseHTTPRequestHandler):
                         item['business_ids'] = [r['business_id'] for r in c.execute('SELECT business_id FROM location_group_members WHERE group_id=?', (group['id'],))]
                         groups.append(item)
                     ready = {k: {**v, 'live': platform_ready(k, account['email']), 'coming_soon': not v['live']} for k, v in PLATFORMS.items()}
-                    return self.respond({'account': {'name': account['name'], 'email': account['email'], 'plan': account['plan'], 'admin': is_admin(account['email'])}, 'businesses': businesses, 'scans': scans, 'campaigns': campaigns, 'groups': groups, 'used': used, 'plans': PLANS, 'credit_rates': CREDITS_PER_POINT, 'credit_scale': CREDIT_SCALE, 'city_run_credits': CITY_RUN_CREDITS, 'credit': credit_status(c, account, used), 'credit_packs': CREDIT_PACKS, **({'spend': month_spend(c, aid), 'margin': safe_margin(c)} if admin else {}), 'platforms': ready, 'live_ready': any(v['live'] for v in ready.values()), 'mode': 'live' if any(v['live'] for v in ready.values()) else 'setup'})
+                    return self.respond({'account': {'name': account['name'], 'email': account['email'], 'plan': account['plan'], 'admin': is_admin(account['email'])}, 'businesses': businesses, 'scans': scans, 'campaigns': campaigns, 'groups': groups, 'used': used, 'plans': PLANS, 'credit_rates': CREDITS_PER_POINT, 'credit_scale': CREDIT_SCALE, 'billing': billing_of(c, aid), 'city_run_credits': CITY_RUN_CREDITS, 'credit': credit_status(c, account, used), 'credit_packs': CREDIT_PACKS, **({'spend': month_spend(c, aid), 'margin': safe_margin(c)} if admin else {}), 'platforms': ready, 'live_ready': any(v['live'] for v in ready.values()), 'mode': 'live' if any(v['live'] for v in ready.values()) else 'setup'})
                 if path == '/api/analytics':
                     return self.respond(analytics(c, aid))
                 if path.startswith('/api/scans/'):
@@ -1100,9 +1114,16 @@ class Handler(BaseHTTPRequestHandler):
             plan = data.get('plan')
             if not isinstance(plan, str) or plan not in PLANS:
                 raise ValueError('Unknown plan.')
+            interval = data.get('interval', 'monthly')
+            if interval not in ('monthly', 'annual'):
+                raise ValueError('Unknown billing interval.')
+            before = billing_of(c, aid)
             c.execute('UPDATE accounts SET plan=? WHERE id=?', (plan, aid))
+            if interval != before['interval'] or plan != a['plan'] or not before['since']:
+                c.execute('INSERT INTO serp_cache(key,created,results) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET created=excluded.created, results=excluded.results',
+                          ('billing:' + aid, time.time(), json.dumps({'interval': interval, 'since': dt.datetime.now(dt.timezone.utc).isoformat()})))
             c.commit()
-            return self.respond({'ok': True, 'message': 'Demo plan updated. No payment was taken.'})
+            return self.respond({'ok': True, 'message': f'Demo plan updated ({interval}). No payment was taken.'})
         handled = extras.handle_post(self, c, a, aid, path, data)
         if handled is not None:
             return handled

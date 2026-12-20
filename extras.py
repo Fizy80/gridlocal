@@ -24,6 +24,34 @@ def _server(handler):
     return sys.modules[type(handler).__module__]
 
 
+def _billing_map(c):
+    out = {}
+    for row in c.execute("SELECT key, results FROM serp_cache WHERE key LIKE ?", ('billing:%',)).fetchall():
+        try:
+            out[row['key'][8:]] = json.loads(row['results'])
+        except Exception:
+            pass
+    return out
+
+
+def _renews(since):
+    try:
+        d = dt.datetime.fromisoformat(since)
+        try:
+            return d.replace(year=d.year + 1).date().isoformat()
+        except ValueError:   # Feb 29
+            return d.replace(year=d.year + 1, day=28).date().isoformat()
+    except Exception:
+        return None
+
+
+def effective_monthly(plan, billing):
+    """What an account pays per month: the plan price, or one twelfth of the annual price."""
+    if billing and billing.get('interval') == 'annual' and plan.get('annual_price'):
+        return round(plan['annual_price'] / 12, 2)
+    return float(plan.get('price', 0))
+
+
 def admin_customers(handler, c):
     import datetime as dt
     srv = _server(handler)
@@ -47,6 +75,7 @@ def admin_customers(handler, c):
                          "FROM scans WHERE created LIKE ? GROUP BY account_id", (month + '%',)).fetchall():
         month_stats[row['account_id']] = row
     cap_pct = get_settings(c)['spend_cap_pct']
+    billing = _billing_map(c)
     customers = []
     for acct in c.execute("SELECT id, email, name, plan FROM accounts WHERE email NOT LIKE 'viewas-%' ORDER BY email").fetchall():
         led = ledgers.get(acct['id'], {})
@@ -55,7 +84,9 @@ def admin_customers(handler, c):
         plan = srv.PLANS.get(acct['plan'], {})
         auto = led.get('auto') or {}
         is_admin = bool(srv.is_admin(acct['email']))
-        price = 0 if is_admin else plan.get('price', 0)
+        bill = billing.get(acct['id'], {})
+        annual = (not is_admin) and bill.get('interval') == 'annual'
+        price = 0 if is_admin else effective_monthly(plan, bill)
         allowance = int(plan.get('credits', 0))
         used_month = int(ms['credits']) if ms else 0
         month_cost = round(float(ms['cost']), 4) if ms else 0.0
@@ -63,7 +94,7 @@ def admin_customers(handler, c):
         month_margin = round(price + month_packs - month_cost, 2)
         last_scan = st['last_scan'] if st else None
         customers.append({
-            'id': acct['id'], 'name': acct['name'], 'email': acct['email'], 'plan': acct['plan'], 'plan_price': price,
+            'id': acct['id'], 'name': acct['name'], 'email': acct['email'], 'plan': acct['plan'], 'plan_price': price, 'interval': 'annual' if annual else 'monthly', 'annual_price': plan.get('annual_price') if annual else None, 'renews': _renews(bill.get('since')) if annual else None,
             'admin': is_admin,
             'packs': int(led.get('packs', 0)), 'credits_bought': int(led.get('bought', 0)),
             'pack_revenue': round(float(led.get('spent', 0)), 2),
@@ -90,7 +121,9 @@ def admin_overview(handler, c):
     by_plan = []
     for pid, plan in srv.PLANS.items():
         n = sum(1 for x in paying if x['plan'] == pid)
-        by_plan.append({'id': pid, 'name': plan['name'], 'price': plan['price'], 'count': n, 'mrr': round(n * plan['price'], 2)})
+        mine = [x for x in paying if x['plan'] == pid]
+        by_plan.append({'id': pid, 'name': plan['name'], 'price': plan['price'], 'count': n, 'annual_count': sum(1 for x in mine if x['interval'] == 'annual'),
+                        'mrr': round(sum(x['plan_price'] for x in mine), 2)})
     mrr = round(sum(p['mrr'] for p in by_plan), 2)
     active = sum(1 for x in paying if x['active'])
     inactive = len(paying) - active
@@ -111,7 +144,9 @@ def admin_overview(handler, c):
     cutoff7 = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=7)).isoformat()
     row = c.execute("SELECT COUNT(*) AS n FROM scans WHERE created>=? AND status IN ('failed','partial','interrupted')", (cutoff7,)).fetchone()
     kpis['failed_scans_7d'] = int(row['n'])
-    return {'kpis': kpis, 'plans': by_plan, 'customers': customers,
+    renewals = sorted(({'name': x['name'], 'email': x['email'], 'plan': x['plan'], 'annual_price': x['annual_price'], 'renews': x['renews']}
+                       for x in paying if x['interval'] == 'annual' and x['renews']), key=lambda r: r['renews'])[:20]
+    return {'kpis': kpis, 'plans': by_plan, 'customers': customers, 'renewals': renewals,
             'note': 'MRR and pack revenue are demo figures: no payment is taken until checkout is connected. Provider cost comes from live scans only. '
                     'Inactive means no scan in 30 days, a churn-risk signal rather than a cancellation. Monthly margin = plan price + this month\'s pack purchases - this month\'s provider cost.'}
 
@@ -194,12 +229,13 @@ SETTINGS_KEY = 'settings:guardrails'
 DEFAULT_SETTINGS = {
     'min_margin_pct': 30,        # every credit must sell for at least provider cost + this margin
     'spend_cap_pct': 60,         # an account's provider cost may not exceed this share of what it pays this month
+    'annual_min_margin_pct': 20, # same floor for annual plans (they pay 20% less per month)
     'low_searchapi_pct': 15,     # warn when SearchApi.io has less than this share of its monthly searches left
     'low_dataforseo_usd': 5,     # warn when the DataForSEO balance drops below this
     'enforce_floor': True,       # block scans on a platform whose credit price is below the floor
     'enforce_cap': True,         # pause an account's live scans when it reaches the spend cap
 }
-SETTING_LIMITS = {'min_margin_pct': (0, 90), 'spend_cap_pct': (10, 95), 'low_searchapi_pct': (1, 90), 'low_dataforseo_usd': (0, 10000)}
+SETTING_LIMITS = {'min_margin_pct': (0, 90), 'annual_min_margin_pct': (0, 90), 'spend_cap_pct': (10, 95), 'low_searchapi_pct': (1, 90), 'low_dataforseo_usd': (0, 10000)}
 
 
 def get_settings(c):
@@ -262,6 +298,9 @@ def check_scan_allowed(handler, c, account, platform, points):
         cheapest = min(p['price'] / p['credits'] for p in srv.PLANS.values() if p.get('credits'))
         if cheapest < cost_pt / rate * (1 + st['min_margin_pct'] / 100):
             return 'This platform is temporarily unavailable while pricing is reviewed. No credits were charged.'
+        cheapest_annual = min(p['annual_price'] / 12 / p['credits'] for p in srv.PLANS.values() if p.get('credits') and p.get('annual_price'))
+        if cheapest_annual < cost_pt / rate * (1 + st['annual_min_margin_pct'] / 100):
+            return 'This platform is temporarily unavailable while pricing is reviewed. No credits were charged.'
     # Per-account spend cap
     if st['enforce_cap']:
         led = {}
@@ -270,7 +309,7 @@ def check_scan_allowed(handler, c, account, platform, points):
             led = json.loads(r['results']) if r else {}
         except Exception:
             pass
-        revenue = float(plan.get('price', 0)) + _month_packs(led)
+        revenue = effective_monthly(plan, srv.billing_of(c, account['id'])) + _month_packs(led)
         row = c.execute("SELECT COALESCE(SUM(cost),0) AS cost FROM scans WHERE account_id=? AND mode='live' AND created LIKE ?", (account['id'], month + '%')).fetchone()
         est = points * DEFAULT_POINT_COST.get(platform, 0.002)
         if float(row['cost']) + est > revenue * st['spend_cap_pct'] / 100:
@@ -409,7 +448,14 @@ def admin_economics(handler, c):
                         'worst_case_cost': round(max((p['credits'] / r['credits_per_point']) * r['cost_per_point'] for r in rows if r['credits_per_point']) if rows else 0, 2)})
     for bp in by_plan:   # most expensive platform used for every credit, as a share of the price
         bp['worst_case_margin_pct'] = round(100 * (bp['price'] - bp['worst_case_cost']) / bp['price']) if bp['price'] else 0
-    return {'platforms': rows, 'plans': by_plan, 'min_margin_pct': st['min_margin_pct'], 'settings': st,
+        ap = plans[bp['id']].get('annual_price')
+        if ap:
+            monthly_eq = ap / 12
+            bp['annual_price'] = ap
+            bp['annual_per_credit'] = round(monthly_eq / bp['credits'], 5)
+            bp['annual_margin_pct'] = round(100 * (monthly_eq - bp['worst_case_cost']) / monthly_eq)
+            bp['annual_ok'] = bp['annual_margin_pct'] >= st['annual_min_margin_pct']
+    return {'platforms': rows, 'plans': by_plan, 'min_margin_pct': st['min_margin_pct'], 'annual_min_margin_pct': st['annual_min_margin_pct'], 'settings': st,
             'unlimited': [r['email'] for r in c.execute('SELECT email FROM accounts').fetchall() if srv.is_admin(r['email'])],
             'cache': {'hits': saved_hits, 'credits_saved': saved_credits, 'cost_saved': round(saved_cost, 2)},
             'failed': {'scans': problem_scans, 'points': failed_points, 'cost': round(failed_cost, 4)},
@@ -461,7 +507,7 @@ def usage_limit(handler, c, account):
         led = json.loads(r['results']) if r else {}
     except Exception:
         led = {}
-    revenue = float(plan.get('price', 0)) + _month_packs(led)
+    revenue = effective_monthly(plan, srv.billing_of(c, account['id'])) + _month_packs(led)
     row = c.execute("SELECT COALESCE(SUM(cost),0) AS cost FROM scans WHERE account_id=? AND mode='live' AND created LIKE ?", (account['id'], _month() + '%')).fetchone()
     limit = revenue * st['spend_cap_pct'] / 100
     pct = round(100 * float(row['cost']) / limit) if limit > 0 else 0
@@ -801,6 +847,7 @@ def plan_matrix(srv):
     rates = getattr(srv, 'CREDITS_PER_POINT', {})
     matrix = {'rows': [
         {'label': 'Monthly price', 'values': {k: f"${v['price']:.2f}" for k, v in srv.PLANS.items()}},
+        {'label': 'Annual price', 'values': {k: f"${v['annual_price']:.2f} a year (${v['annual_monthly']:.2f} a month, save ${v['annual_saving']:.2f})" for k, v in srv.PLANS.items()}},
         {'label': 'Monthly credits', 'values': {k: f"{v['credits']:,}" for k, v in srv.PLANS.items()}},
         {'label': 'Tracked locations', 'values': {k: str(v['locations']) for k, v in srv.PLANS.items()}},
         {'label': 'Map scan points', 'values': {k: f"{v['credits'] // rates.get('google_maps', 1):,} points ({rates.get('google_maps', 1)} credits per point)" for k, v in srv.PLANS.items()}},
@@ -823,7 +870,7 @@ def view_as_targets(handler, c):
         if srv.is_admin(a['email']) or a['email'].startswith(SAMPLE_PREFIX) or a['email'].endswith('@example.test'):
             continue
         out.append({'id': a['id'], 'name': a['name'], 'email': a['email'], 'plan': a['plan'], 'affiliate': a['id'] in affs})
-    return {'matrix': plan_matrix(srv), 'plans': [{'id': k, 'name': v['name'], 'credits': v['credits'], 'locations': v['locations'], 'price': v['price']} for k, v in srv.PLANS.items()],
+    return {'matrix': plan_matrix(srv), 'plans': [{'id': k, 'name': v['name'], 'credits': v['credits'], 'locations': v['locations'], 'price': v['price'], 'annual_price': v['annual_price'], 'annual_monthly': v['annual_monthly'], 'annual_saving': v['annual_saving']} for k, v in srv.PLANS.items()],
             'customers': out}
 
 

@@ -45,8 +45,12 @@
    ${card('Negative-margin customers', num(k.negative_margin), 'this month', k.negative_margin ? 'warn' : '')}
   </div>`;
  }
+ function renewalsPanel(r) {
+  r = r || [];
+  return `<h3 style="margin:0 0 8px">Upcoming annual renewals</h3>` + (r.length ? `<table class="adm-table" style="max-width:560px;margin-bottom:26px"><thead><tr><th>Renews</th><th>Customer</th><th>Plan</th><th>Annual price</th></tr></thead><tbody>${r.map(x => `<tr><td>${esc(x.renews)}</td><td>${esc(x.name)}<br><small class="muted">${esc(x.email)}</small></td><td>${esc(x.plan)}</td><td>${money(x.annual_price)}</td></tr>`).join('')}</tbody></table>` : `<p class="muted" style="margin:0 0 26px">No annual customers yet. Demo switches count here.</p>`);
+ }
  function plansTable(plans) {
-  return `<h3 style="margin:0 0 8px">Subscriptions by plan</h3><table class="adm-table" style="max-width:560px;margin-bottom:26px"><thead><tr><th>Plan</th><th>Price</th><th>Customers</th><th>MRR</th></tr></thead><tbody>${plans.map(p => `<tr><td>${esc(p.name)}</td><td>${money(p.price)}</td><td>${p.count}</td><td>${money(p.mrr)}</td></tr>`).join('')}</tbody></table>`;
+  return `<h3 style="margin:0 0 8px">Subscriptions by plan</h3><table class="adm-table" style="max-width:560px;margin-bottom:26px"><thead><tr><th>Plan</th><th>Price</th><th>Annual price</th><th>Customers</th><th>On annual</th><th>MRR</th></tr></thead><tbody>${plans.map(p => `<tr><td>${esc(p.name)}</td><td>${money(p.price)}</td><td>${money(p.annual_price || 0)}</td><td>${p.count}</td><td>${p.annual_count || 0}</td><td>${money(p.mrr)}</td></tr>`).join('')}</tbody></table>`;
  }
  function customersTable(list) {
   const q = search.trim().toLowerCase();
@@ -57,7 +61,7 @@
    const last = c.last_scan ? new Date(c.last_scan).toLocaleDateString() : '—';
    const bar = `<div class="adm-bar"><i class="${c.usage_pct >= 100 ? 'max' : c.usage_pct >= 80 ? 'hi' : ''}" style="width:${Math.min(100, c.usage_pct)}%"></i></div>`;
    return `<tr class="${c.negative ? 'neg' : ''}"><td><a href="#" data-customer="${esc(c.email)}" title="See this customer's scans">${esc(c.name)}</a><br><small class="muted">${esc(c.email)}${c.admin ? ' · you (owner)' : ''}</small>${c.admin ? '' : `<br><button type="button" class="secondary small" data-openas="${esc(c.id)}" title="Read-only preview of what this customer sees. Logged.">Open as this customer</button>`}</td>
-    <td>${esc(c.plan)}<br><small class="muted">${money(c.plan_price)}/mo</small></td><td>${c.packs}</td><td>${num(c.credits_bought)}<br><small class="muted">${money(c.pack_revenue)}</small></td>
+    <td>${esc(c.plan)}<br><small class="muted">${money(c.plan_price)}/mo</small><br><small class="muted">${c.interval === 'annual' ? 'Annual · renews ' + esc(c.renews || '—') : 'Monthly'}</small></td><td>${c.packs}</td><td>${num(c.credits_bought)}<br><small class="muted">${money(c.pack_revenue)}</small></td>
     <td>${money(revenue(c))}</td><td>${num(c.used_month)} / ${num(c.allowance)} (${c.usage_pct}%)${bar}</td><td>${money(c.month_cost)}</td>
     <td><strong>${money(c.month_margin)}</strong>${c.negative ? '<span class="adm-tag">negative</span>' : ''}${c.at_cap ? '<span class="adm-tag">at cap</span>' : ''}<br><small class="muted">cost is ${c.cost_share_pct}% of revenue</small></td><td>${c.scans}<br><small class="muted">${last}${c.active ? '' : ' · inactive'}</small></td></tr>`;
   }).join('');
@@ -164,13 +168,14 @@
   const plat = d.platforms.map(p => `<tr class="${p.floor_ok ? '' : 'neg'}"><td>${esc(p.name)}</td><td>${p.credits_per_point}</td><td>${p.scans}</td><td>${num(p.credits_charged)}</td><td>${money(p.provider_cost)}</td>
    <td>${'$' + p.cost_per_point.toFixed(4)}${p.observed ? '' : '<br><small class="muted">published price</small>'}</td><td>${'$' + p.floor_credit_price.toFixed(5)}<br><small class="muted">vs cheapest plan ${'$' + p.cheapest_credit_price.toFixed(5)}</small></td>
    <td>${p.floor_ok ? '<span class="adm-tag ok">OK</span>' : '<span class="adm-tag">below floor</span>'}</td><td>${p.cache_hits} repeats · ${p.cached_points} cached pts<br><small class="muted">${money(p.saved_cost)} saved</small></td></tr>`).join('');
-  const plans = d.plans.map(p => `<tr class="${p.worst_case_margin_pct < d.min_margin_pct ? 'neg' : ''}"><td>${esc(p.name)}</td><td>${money(p.price)}</td><td>${num(p.credits)}</td><td>${'$' + p.price_per_credit.toFixed(5)}</td><td>${money(p.worst_case_cost)}</td><td><strong>${pct(p.worst_case_margin_pct)}</strong></td></tr>`).join('');
+  const plans = d.plans.map(p => `<tr class="${p.worst_case_margin_pct < d.min_margin_pct ? 'neg' : ''}"><td>${esc(p.name)}</td><td>${money(p.price)}</td><td>${num(p.credits)}</td><td>${'$' + p.price_per_credit.toFixed(5)}</td><td>${money(p.worst_case_cost)}</td><td><strong>${pct(p.worst_case_margin_pct)}</strong></td><td>${money(p.annual_price || 0)}<br><small class="muted">${'$' + (p.annual_per_credit || 0).toFixed(5)} / credit</small></td><td class="${p.annual_ok ? '' : 'neg'}"><strong>${pct(p.annual_margin_pct)}</strong></td></tr>`).join('');
   const st = d.settings || {};
   const num2 = (id, label, val, hint) => `<label style="display:grid;gap:4px;font-size:12.5px;font-weight:600">${label}<input id="${id}" type="number" step="any" value="${esc(val)}" style="padding:8px 10px;width:150px"><span class="muted" style="font-weight:400">${hint}</span></label>`;
   const chk = (id, label, val) => `<label style="display:flex;gap:8px;align-items:center;font-size:13px"><input id="${id}" type="checkbox" ${val ? 'checked' : ''}> ${label}</label>`;
   const guard = `<h3 style="margin:26px 0 8px">Margin guardrails</h3><div class="adm-card" style="max-width:900px"><div style="display:flex;flex-wrap:wrap;gap:18px;margin-bottom:12px">
    ${num2('gs-margin', 'Minimum margin on every credit (%)', st.min_margin_pct, 'Floor price = provider cost + this margin')}
    ${num2('gs-cap', 'Monthly spend cap per account (%)', st.spend_cap_pct, 'Pause live scans when provider cost reaches this share of what the account pays this month')}
+   ${num2('gs-annual', 'Minimum margin, annual plans (%)', st.annual_min_margin_pct, 'Annual plans pay 20% less per month, so they get their own floor')}
    ${num2('gs-searchapi', 'SearchApi.io low warning (% left)', st.low_searchapi_pct, 'Warn below this share of monthly searches')}
    ${num2('gs-dfs', 'DataForSEO low warning ($)', st.low_dataforseo_usd, 'Warn below this balance')}</div>
    <div style="display:grid;gap:6px;margin-bottom:12px">${chk('gs-floor', 'Block scans on a platform when its credit price falls below the floor', st.enforce_floor)}${chk('gs-enforce', 'Pause an account\'s live scans when it hits the spend cap', st.enforce_cap)}</div>
@@ -180,14 +185,14 @@
    <div class="adm-cards"><div class="adm-card"><small>Saved by the cache</small><b>${money(d.cache.cost_saved)}</b><span>${d.cache.hits} repeat scans · ${num(d.cache.credits_saved)} credits not charged</span></div>
    <div class="adm-card ${d.failed.scans ? 'warn' : ''}"><small>Failed or partial scans</small><b>${d.failed.scans}</b><span>${d.failed.points} failed points · ${money(d.failed.cost)} provider cost</span></div></div>
    <h3 style="margin:0 0 8px">Margin by platform (this month)</h3><div style="overflow-x:auto"><table class="adm-table" style="margin-bottom:24px"><thead><tr><th>Platform</th><th>Credits / point</th><th>Live scans</th><th>Credits charged</th><th>Provider cost</th><th>Cost / point</th><th>Floor price / credit (cost + ${d.min_margin_pct}%)</th><th>Floor check</th><th>Cache</th></tr></thead><tbody>${plat}</tbody></table></div>
-   <h3 style="margin:0 0 8px">Margin by plan if every credit is used on the most expensive platform</h3><table class="adm-table" style="max-width:760px"><thead><tr><th>Plan</th><th>Price</th><th>Credits</th><th>Price / credit</th><th>Worst-case cost</th><th>Worst-case margin</th></tr></thead><tbody>${plans}</tbody></table>
+   <h3 style="margin:0 0 8px">Margin by plan if every credit is used on the most expensive platform</h3><table class="adm-table" style="max-width:760px"><thead><tr><th>Plan</th><th>Price</th><th>Credits</th><th>Price / credit</th><th>Worst-case cost</th><th>Worst-case margin</th><th>Annual price</th><th>Annual margin (min ${d.annual_min_margin_pct}%)</th></tr></thead><tbody>${plans}</tbody></table>
    ${guard}<p class="adm-note">${esc(d.note)}</p>`;
  }
  function draw() {
   if (!data) return;
   const focus = document.activeElement && ['adm-search', 'sf-customer'].includes(document.activeElement.id) ? document.activeElement.id : null;
   const body = tab === 'scans' ? scansView() : tab === 'aitest' ? aiTestView() : tab === 'economics' ? econView(econ)
-   : attention(data) + providerPanel(providers) + cards(data.kpis) + plansTable(data.plans) + customersTable(data.customers) + `<p class="adm-note">${esc(data.note)}</p>`;
+   : attention(data) + providerPanel(providers) + cards(data.kpis) + plansTable(data.plans) + renewalsPanel(data.renewals) + customersTable(data.customers) + `<p class="adm-note">${esc(data.note)}</p>`;
   section.innerHTML = tabs() + body;
   if (focus) { const i = document.getElementById(focus); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
  }
@@ -228,7 +233,7 @@
   if (t.closest('#adm-csv')) { csvExport(); return; }
   if (t.closest('#gs-save')) {
    const v = id => Number(document.getElementById(id).value), k = id => document.getElementById(id).checked;
-   try { const r = await api('admin/settings', { min_margin_pct: v('gs-margin'), spend_cap_pct: v('gs-cap'), low_searchapi_pct: v('gs-searchapi'), low_dataforseo_usd: v('gs-dfs'), enforce_floor: k('gs-floor'), enforce_cap: k('gs-enforce') }); toast('Guardrails saved.'); econ = null; loadEcon(); data = null; load(); } catch (err) { toast(err.message); }
+   try { const r = await api('admin/settings', { min_margin_pct: v('gs-margin'), annual_min_margin_pct: v('gs-annual'), spend_cap_pct: v('gs-cap'), low_searchapi_pct: v('gs-searchapi'), low_dataforseo_usd: v('gs-dfs'), enforce_floor: k('gs-floor'), enforce_cap: k('gs-enforce') }); toast('Guardrails saved.'); econ = null; loadEcon(); data = null; load(); } catch (err) { toast(err.message); }
    return;
   }
   const pt = t.closest('[data-point]');
