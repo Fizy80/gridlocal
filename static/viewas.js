@@ -19,6 +19,22 @@
   bar.className = 'va-bar'; bar.setAttribute('role', 'status');
   bar.innerHTML = `<span>Viewing as <b>${E(sessionStorage.getItem('glViewLabel') || 'a customer')}</b>, read-only. Nothing you click here spends credits or changes data.</span><button type="button" id="va-exit">Exit to Admin</button>`;
   document.body.prepend(bar);
+  // Switch plan or customer without leaving the preview.
+  const sw = document.createElement('select'); sw.id = 'va-switch'; sw.title = 'Switch preview'; sw.style.cssText = 'padding:5px 8px;border-radius:8px;max-width:220px';
+  sw.innerHTML = '<option value="">Switch to…</option>';
+  bar.insertBefore(sw, document.getElementById('va-exit'));
+  sw.addEventListener('focus', async () => {
+   if (sw.dataset.loaded) return; sw.dataset.loaded = '1';
+   try {
+    const t = await api('admin/view-as/targets');
+    sw.innerHTML = '<option value="">Switch to…</option><optgroup label="Plans (sample data)">' + t.plans.map(p => `<option value="plan:${E(p.id)}:fresh">${E(p.name)}</option>`).join('') + '</optgroup><optgroup label="Customers">' + t.customers.map(c => `<option value="customer:${E(c.id)}">${E(c.name)} (${E(c.email)})</option>`).join('') + '</optgroup>';
+   } catch (_) { sw.dataset.loaded = ''; }
+  });
+  sw.addEventListener('change', async () => {
+   if (!sw.value) return;
+   try { const r = await api('admin/view-as/start', { view: sw.value }); sessionStorage.setItem('glViewAs', r.view); sessionStorage.setItem('glViewLabel', r.label); location.reload(); }
+   catch (x) { toast(x.message); }
+  });
   document.getElementById('va-exit').onclick = () => { ['glViewAs', 'glViewLabel', 'glViewTab'].forEach(k => sessionStorage.removeItem(k)); sessionStorage.setItem('glGoAdmin', '1'); location.reload(); };
   const tab = sessionStorage.getItem('glViewTab');
   if (tab) { sessionStorage.removeItem('glViewTab'); const t = setInterval(() => { const b = document.getElementById('nav-' + tab); if (b) { clearInterval(t); b.click(); } }, 400); setTimeout(() => clearInterval(t), 15000); }

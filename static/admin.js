@@ -71,12 +71,13 @@
  function attention(d) {
   const k = d.kpis, items = [];
   if (k.failed_scans_7d) items.push(`<a href="#" data-attn="problem">${k.failed_scans_7d} failed or partial scan${k.failed_scans_7d === 1 ? '' : 's'} in the last 7 days</a>`);
+  const pv = c => ` <a href="#" data-openas="${esc(c.id)}" title="Read-only preview of what this customer sees">Preview as customer</a>`;
   const neg = d.customers.filter(c => c.negative);
-  if (neg.length) items.push(`${neg.length} negative-margin customer${neg.length === 1 ? '' : 's'}: ${neg.map(c => esc(c.name)).join(', ')}`);
+  if (neg.length) items.push(`${neg.length} negative-margin customer${neg.length === 1 ? '' : 's'}: ${neg.map(c => esc(c.name) + pv(c)).join('; ')}`);
   const capped = d.customers.filter(c => c.at_cap);
-  if (capped.length) items.push(`${capped.length} account${capped.length === 1 ? '' : 's'} at the monthly spend cap (live scans paused): ${capped.map(c => esc(c.name)).join(', ')}`);
+  if (capped.length) items.push(`${capped.length} account${capped.length === 1 ? '' : 's'} at the monthly spend cap (live scans paused): ${capped.map(c => esc(c.name) + pv(c)).join('; ')}`);
   const near = d.customers.filter(c => !c.admin && c.usage_pct >= 80);
-  if (near.length) items.push(`${near.length} account${near.length === 1 ? '' : 's'} at 80%+ of plan credits: ${near.map(c => esc(c.name) + ' (' + c.usage_pct + '%)').join(', ')}`);
+  if (near.length) items.push(`${near.length} account${near.length === 1 ? '' : 's'} at 80%+ of plan credits: ${near.map(c => esc(c.name) + ' (' + c.usage_pct + '%)' + pv(c)).join('; ')}`);
   (providers || []).filter(p => p.low || !p.ok).forEach(p => items.push(esc(p.name) + ': ' + (p.ok ? esc(p.label) + ' (running low)' : esc(p.error || 'unavailable'))));
   return `<div class="adm-attn ${items.length ? 'bad' : 'ok'}"><strong>${items.length ? 'Needs attention' : 'All clear'}</strong>${items.length ? '<ul>' + items.map(i => '<li>' + i + '</li>').join('') + '</ul>' : ' No failed scans, negative margins or accounts near their credit limit.'}</div>`;
  }
@@ -187,7 +188,7 @@
   if (tabBtn) { tab = tabBtn.dataset.tab; openScanData = null; if (tab === 'scans' && !scansData) loadScans(); if (tab === 'economics') { econ = null; loadEcon(); } draw(); return; }
   const openAs = t.closest('[data-openas]');
   if (openAs) {
-   openAs.disabled = true;
+   e.preventDefault(); openAs.disabled = true;
    try { const r = await api('admin/view-as/start', { view: 'customer:' + openAs.dataset.openas }); sessionStorage.setItem('glViewAs', r.view); sessionStorage.setItem('glViewLabel', r.label); location.reload(); }
    catch (x) { openAs.disabled = false; toast(x.message); }
    return;
