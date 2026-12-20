@@ -14,6 +14,9 @@
  plans.after(box);
 
  function render() {
+  // Keep the comparison right under the plan cards, above the credit packs and auto-refill.
+  const packs = document.getElementById('credit-packs');
+  if (packs && packs.previousElementSibling !== box) packs.before(box);
   const p = state?.plans;
   if (!p) return;
   const rows = Object.entries(LF).filter(([id]) => p[id] && p[id].price).map(([id, lf]) => {
