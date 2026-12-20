@@ -744,7 +744,7 @@ class Handler(BaseHTTPRequestHandler):
                         item = dict(group)
                         item['business_ids'] = [r['business_id'] for r in c.execute('SELECT business_id FROM location_group_members WHERE group_id=?', (group['id'],))]
                         groups.append(item)
-                    ready = {k: {**v, 'live': platform_ready(k, account['email'])} for k, v in PLATFORMS.items()}
+                    ready = {k: {**v, 'live': platform_ready(k, account['email']), 'coming_soon': not v['live']} for k, v in PLATFORMS.items()}
                     return self.respond({'account': {'name': account['name'], 'email': account['email'], 'plan': account['plan'], 'admin': is_admin(account['email'])}, 'businesses': businesses, 'scans': scans, 'campaigns': campaigns, 'groups': groups, 'used': used, 'plans': PLANS, 'credit_rates': CREDITS_PER_POINT, 'credit': credit_status(c, account, used), 'credit_packs': CREDIT_PACKS, **({'spend': month_spend(c, aid), 'margin': safe_margin(c)} if admin else {}), 'platforms': ready, 'live_ready': any(v['live'] for v in ready.values()), 'mode': 'live' if any(v['live'] for v in ready.values()) else 'setup'})
                 if path == '/api/analytics':
                     return self.respond(analytics(c, aid))
@@ -925,6 +925,8 @@ class Handler(BaseHTTPRequestHandler):
             platform = data.get('platform', 'google_maps')
             if platform not in PLATFORMS:
                 raise ValueError('Unknown platform.')
+            if not PLATFORMS[platform]['live'] and not is_admin(a['email']):
+                return self.respond({'error': f'{PLATFORMS[platform]["name"]} is coming soon. No scan was run.'}, 403)
             if PLATFORMS[platform]['kind'] == 'city':
                 size, spacing, lat, lng = 1, 0.0, b['lat'], b['lng']
             else:

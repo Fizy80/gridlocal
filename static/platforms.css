@@ -122,3 +122,5 @@ input[type=range]:focus{background:transparent;box-shadow:none}
 .kw-chip.on .kw-vol{color:rgba(255,255,255,.78);border-left-color:rgba(255,255,255,.3)}
 .kw-suggest.in-map{padding:0 24px 12px;border-bottom:1px solid var(--line);margin:0 0 12px}
 .kw-suggest.in-map .kw-chip{padding:6px 12px;font-size:12px}
+
+.platform.soon{opacity:.62}.platform.soon em{opacity:1;color:var(--orange);font-weight:800}
