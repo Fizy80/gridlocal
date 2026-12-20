@@ -56,7 +56,7 @@
   const body = rows.map(c => {
    const last = c.last_scan ? new Date(c.last_scan).toLocaleDateString() : '—';
    const bar = `<div class="adm-bar"><i class="${c.usage_pct >= 100 ? 'max' : c.usage_pct >= 80 ? 'hi' : ''}" style="width:${Math.min(100, c.usage_pct)}%"></i></div>`;
-   return `<tr class="${c.negative ? 'neg' : ''}"><td><a href="#" data-customer="${esc(c.email)}" title="See this customer's scans">${esc(c.name)}</a><br><small class="muted">${esc(c.email)}${c.admin ? ' · you (owner)' : ''}</small></td>
+   return `<tr class="${c.negative ? 'neg' : ''}"><td><a href="#" data-customer="${esc(c.email)}" title="See this customer's scans">${esc(c.name)}</a><br><small class="muted">${esc(c.email)}${c.admin ? ' · you (owner)' : ''}</small>${c.admin ? '' : `<br><button type="button" class="secondary small" data-openas="${esc(c.id)}" title="Read-only preview of what this customer sees. Logged.">Open as this customer</button>`}</td>
     <td>${esc(c.plan)}<br><small class="muted">${money(c.plan_price)}/mo</small></td><td>${c.packs}</td><td>${num(c.credits_bought)}<br><small class="muted">${money(c.pack_revenue)}</small></td>
     <td>${money(revenue(c))}</td><td>${num(c.used_month)} / ${num(c.allowance)} (${c.usage_pct}%)${bar}</td><td>${money(c.month_cost)}</td>
     <td><strong>${money(c.month_margin)}</strong>${c.negative ? '<span class="adm-tag">negative</span>' : ''}${c.at_cap ? '<span class="adm-tag">at cap</span>' : ''}<br><small class="muted">cost is ${c.cost_share_pct}% of revenue</small></td><td>${c.scans}<br><small class="muted">${last}${c.active ? '' : ' · inactive'}</small></td></tr>`;
@@ -185,6 +185,13 @@
   const t = e.target;
   const tabBtn = t.closest('[data-tab]');
   if (tabBtn) { tab = tabBtn.dataset.tab; openScanData = null; if (tab === 'scans' && !scansData) loadScans(); if (tab === 'economics') { econ = null; loadEcon(); } draw(); return; }
+  const openAs = t.closest('[data-openas]');
+  if (openAs) {
+   openAs.disabled = true;
+   try { const r = await api('admin/view-as/start', { view: 'customer:' + openAs.dataset.openas }); sessionStorage.setItem('glViewAs', r.view); sessionStorage.setItem('glViewLabel', r.label); location.reload(); }
+   catch (x) { openAs.disabled = false; toast(x.message); }
+   return;
+  }
   const cust = t.closest('[data-customer]');
   if (cust) { e.preventDefault(); scanFilters = { ...scanFilters, customer: cust.dataset.customer, status: '', days: '' }; tab = 'scans'; openScanData = null; refilter(); return; }
   const attn = t.closest('[data-attn]');

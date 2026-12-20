@@ -58,7 +58,7 @@ def admin_customers(handler, c):
         month_margin = round(price + month_packs - month_cost, 2)
         last_scan = st['last_scan'] if st else None
         customers.append({
-            'name': acct['name'], 'email': acct['email'], 'plan': acct['plan'], 'plan_price': price,
+            'id': acct['id'], 'name': acct['name'], 'email': acct['email'], 'plan': acct['plan'], 'plan_price': price,
             'admin': is_admin,
             'packs': int(led.get('packs', 0)), 'credits_bought': int(led.get('bought', 0)),
             'pack_revenue': round(float(led.get('spent', 0)), 2),
