@@ -2,7 +2,7 @@
 (() => {
  let matrix = null, busy = false;
  const SKIP = ['Monthly price', 'Platforms', 'Credit packs and auto-refill', 'Affiliate program'];
- const fmt = (label, v) => label === 'Monthly credits' ? `${v} scan credits / month` : label === 'Tracked locations' ? `Up to ${v} business locations` : label === 'Map scan points' ? `Map scans: ${v.replace(/^[\d,]+ \(x/, '').replace(')', '').replace('credit per point', 'credit per point')}` : label === 'AI scan points' ? `AI scans: up to ${v.replace(' (x', ' points (').replace(' credits per point)', ' credits per point)')}` : label + (v === 'Yes' ? '' : ': ' + v);
+ const fmt = (label, v) => label === 'Monthly credits' ? `${v} scan credits / month` : label === 'Tracked locations' ? `Up to ${v} business locations` : label === 'Map scan points' ? `Map scans: up to ${v}` : label === 'AI scan points' ? `AI scans: up to ${v}` : label + (v === 'Yes' ? '' : ': ' + v);
  async function apply() {
   const host = document.getElementById('plans');
   if (!host || busy || !host.children.length) return;
@@ -21,4 +21,6 @@
   busy = false;
  }
  new MutationObserver(() => apply()).observe(document.getElementById('plans'), { childList: true });
+ setInterval(apply, 1500);
+ apply();
 })();

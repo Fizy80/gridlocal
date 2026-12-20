@@ -46,9 +46,12 @@ JOBS = ThreadPoolExecutor(max_workers=2)
 CACHE_LOCK = threading.Lock()
 CACHE_KEY_LOCKS = {}
 CACHE_SECONDS = 86400
-PLANS = {'starter': {'name': 'Starter', 'credits': 6000, 'locations': 3, 'price': 19.99},
-         'growth': {'name': 'Growth', 'credits': 12000, 'locations': 15, 'price': 39.99},
-         'agency': {'name': 'Agency', 'credits': 25000, 'locations': 100, 'price': 79.99}}
+# Credit scale (12/20): credits are 2x smaller than before so Gridlocal shows more credits than Local Falcon at every tier.
+# Plan credits, packs and per-point rates all scale together, so dollars per scan, margins and spend caps are unchanged.
+CREDIT_SCALE = 2
+PLANS = {'starter': {'name': 'Starter', 'credits': 6000 * CREDIT_SCALE, 'locations': 3, 'price': 19.99},
+         'growth': {'name': 'Growth', 'credits': 12000 * CREDIT_SCALE, 'locations': 15, 'price': 39.99},
+         'agency': {'name': 'Agency', 'credits': 25000 * CREDIT_SCALE, 'locations': 100, 'price': 79.99}}
 # 'grid' platforms are scanned point by point on a map; 'city' platforms (chat assistants) are
 # repeated runs for one city, because they cannot be located to a grid point.
 PLATFORMS = {'google_maps': {'name': 'Google Maps', 'kind': 'grid', 'live': True},
@@ -58,23 +61,25 @@ PLATFORMS = {'google_maps': {'name': 'Google Maps', 'kind': 'grid', 'live': True
              'chatgpt': {'name': 'ChatGPT', 'kind': 'city', 'live': False},
              'gemini': {'name': 'Gemini', 'kind': 'city', 'live': False}}
 CITY_RUNS = 5
-AI_POINT_CREDITS = 2   # credits one AI Mode or AI Overviews point uses; a map point uses 1
-CREDITS_PER_POINT = {'google_maps': 1, 'apple_maps': 1, 'ai_mode': AI_POINT_CREDITS, 'ai_overviews': AI_POINT_CREDITS}
+AI_POINT_CREDITS = 2 * CREDIT_SCALE   # credits one AI Mode or AI Overviews point uses; a map point uses CREDIT_SCALE
+CITY_RUN_CREDITS = 2 * CREDIT_SCALE   # ChatGPT and Gemini, per run (not live yet)
+CREDITS_PER_POINT = {'google_maps': CREDIT_SCALE, 'apple_maps': CREDIT_SCALE, 'ai_mode': AI_POINT_CREDITS, 'ai_overviews': AI_POINT_CREDITS}
 EST_COST_PER_POINT = {'google_maps': 0.002, 'ai_mode': 0.004, 'ai_overviews': 0.004}   # provider list prices, shown only until real billing exists
 
 # Credit packs a customer can buy without changing plan. Bought credits roll over and are only used once the month's
 # plan credits run out. Every pack costs more per credit than a plan, so upgrading stays the better deal for regular use,
 # and bigger packs cost less per credit.
-CREDIT_PACKS = [{'id': 'pack_2k', 'credits': 2000, 'price': 9.99},
-                {'id': 'pack_5k', 'credits': 5000, 'price': 22.99},
-                {'id': 'pack_10k', 'credits': 10000, 'price': 39.99},
-                {'id': 'pack_25k', 'credits': 25000, 'price': 89.99}]
+CREDIT_PACKS = [{'id': 'pack_4k', 'credits': 2000 * CREDIT_SCALE, 'price': 9.99},
+                {'id': 'pack_10k', 'credits': 5000 * CREDIT_SCALE, 'price': 22.99},
+                {'id': 'pack_20k', 'credits': 10000 * CREDIT_SCALE, 'price': 39.99},
+                {'id': 'pack_50k', 'credits': 25000 * CREDIT_SCALE, 'price': 89.99}]
+OLD_PACK_IDS = {'pack_2k': 'pack_4k', 'pack_5k': 'pack_10k', 'pack_10k': 'pack_20k', 'pack_25k': 'pack_50k'}
 MAX_AUTO_REFILLS = 3   # automatic purchases per account per month, so a runaway scan loop cannot keep buying
 
 def scan_units(platform, size):
     """Credits a scan uses. Chat assistants are charged per run; map and AI platforms per grid point."""
     if PLATFORMS[platform]['kind'] == 'city':
-        return CITY_RUNS
+        return CITY_RUNS * CITY_RUN_CREDITS
     return size*size*CREDITS_PER_POINT.get(platform, 1)
 MAX_CAMPAIGN_ITEMS = 25   # locations or keywords in one campaign
 MAX_CAMPAIGN_COMBOS = 50  # location x keyword combinations in one campaign
@@ -104,6 +109,47 @@ def platform_ready(platform, email):
 _SCHEMA_READY = False
 _SCHEMA_LOCK = threading.Lock()
 
+
+MIGRATION_KEY = 'migration:credit-scale-2'
+
+def migrate_credit_scale(c):
+    """One-time, idempotent: re-express every stored credit amount at CREDIT_SCALE x so nobody loses value.
+    Dollars (spent, by_month, costs, caps) are untouched. Guarded by a marker row so it can never run twice."""
+    c.execute('BEGIN IMMEDIATE')
+    if c.execute('SELECT 1 FROM serp_cache WHERE key=?', (MIGRATION_KEY,)).fetchone():
+        c.commit()
+        return
+    k = CREDIT_SCALE
+    log = {'at': dt.datetime.now(dt.timezone.utc).isoformat(), 'factor': k, 'scans': 0, 'ledgers': 0, 'stats': 0}
+    log['scans'] = c.execute('SELECT COUNT(*) AS n FROM scans').fetchone()['n']
+    c.execute('UPDATE scans SET credits=credits*?', (k,))
+    for row in c.execute("SELECT key, results FROM serp_cache WHERE key LIKE ?", ('credits:%',)).fetchall():
+        try:
+            led = json.loads(row['results'])
+        except Exception:
+            continue
+        led['bought'] = int(led.get('bought', 0)) * k
+        auto = led.get('auto') or {}
+        if auto:
+            if auto.get('below'):
+                auto['below'] = int(auto['below']) * k
+            auto['pack'] = OLD_PACK_IDS.get(auto.get('pack'), auto.get('pack'))
+            led['auto'] = auto
+        c.execute('UPDATE serp_cache SET results=? WHERE key=?', (json.dumps(led), row['key']))
+        log['ledgers'] += 1
+    for row in c.execute("SELECT key, results FROM serp_cache WHERE key LIKE ?", ('stats:cache:%',)).fetchall():
+        try:
+            st = json.loads(row['results'])
+        except Exception:
+            continue
+        for rec in st.values():
+            if isinstance(rec, dict) and 'credits' in rec:
+                rec['credits'] = int(rec['credits']) * k
+        c.execute('UPDATE serp_cache SET results=? WHERE key=?', (json.dumps(st), row['key']))
+        log['stats'] += 1
+    c.execute('INSERT INTO serp_cache(key,created,results) VALUES (?,?,?)', (MIGRATION_KEY, time.time(), json.dumps(log)))
+    c.commit()
+
 def ensure_schema():
     """Create Postgres tables on first use, not at import, so an unreachable database cannot crash every request."""
     global _SCHEMA_READY
@@ -119,6 +165,7 @@ def ensure_schema():
             cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=30)).isoformat()
             c.execute("UPDATE scans SET status='interrupted' WHERE status='running' AND created<?", (cutoff,))
             c.commit()
+            migrate_credit_scale(c)
         except BaseException:
             c.rollback()
             raise
@@ -180,6 +227,8 @@ def initialize():
             if column not in columns:
                 c.execute(f'ALTER TABLE scans ADD COLUMN {column} {declaration}')
         c.execute("UPDATE scans SET status='interrupted' WHERE status='running'")
+        c.commit()
+        migrate_credit_scale(c)
 
 GOOGLE_ISSUERS = ('accounts.google.com', 'https://accounts.google.com')
 
@@ -745,7 +794,7 @@ class Handler(BaseHTTPRequestHandler):
                         item['business_ids'] = [r['business_id'] for r in c.execute('SELECT business_id FROM location_group_members WHERE group_id=?', (group['id'],))]
                         groups.append(item)
                     ready = {k: {**v, 'live': platform_ready(k, account['email']), 'coming_soon': not v['live']} for k, v in PLATFORMS.items()}
-                    return self.respond({'account': {'name': account['name'], 'email': account['email'], 'plan': account['plan'], 'admin': is_admin(account['email'])}, 'businesses': businesses, 'scans': scans, 'campaigns': campaigns, 'groups': groups, 'used': used, 'plans': PLANS, 'credit_rates': CREDITS_PER_POINT, 'credit': credit_status(c, account, used), 'credit_packs': CREDIT_PACKS, **({'spend': month_spend(c, aid), 'margin': safe_margin(c)} if admin else {}), 'platforms': ready, 'live_ready': any(v['live'] for v in ready.values()), 'mode': 'live' if any(v['live'] for v in ready.values()) else 'setup'})
+                    return self.respond({'account': {'name': account['name'], 'email': account['email'], 'plan': account['plan'], 'admin': is_admin(account['email'])}, 'businesses': businesses, 'scans': scans, 'campaigns': campaigns, 'groups': groups, 'used': used, 'plans': PLANS, 'credit_rates': CREDITS_PER_POINT, 'credit_scale': CREDIT_SCALE, 'city_run_credits': CITY_RUN_CREDITS, 'credit': credit_status(c, account, used), 'credit_packs': CREDIT_PACKS, **({'spend': month_spend(c, aid), 'margin': safe_margin(c)} if admin else {}), 'platforms': ready, 'live_ready': any(v['live'] for v in ready.values()), 'mode': 'live' if any(v['live'] for v in ready.values()) else 'setup'})
                 if path == '/api/analytics':
                     return self.respond(analytics(c, aid))
                 if path.startswith('/api/scans/'):
@@ -996,7 +1045,7 @@ class Handler(BaseHTTPRequestHandler):
             count=len(ids)*len(words)*size*size
             month=dt.datetime.now(dt.timezone.utc).strftime('%Y-%m')
             used=c.execute('SELECT COALESCE(SUM(credits),0) FROM scans WHERE account_id=? AND created LIKE ?',(aid,month+'%')).fetchone()[0]
-            if count>credit_status(c, a, used)['left'] and not is_admin(a['email']):
+            if count*CREDITS_PER_POINT['google_maps']>credit_status(c, a, used)['left'] and not is_admin(a['email']):
                 return self.respond({'error':'Not enough monthly credits for this campaign.'},403)
             if mode=='live' and c.execute("SELECT COUNT(*) FROM scans WHERE status='running' AND created>?", (running_cutoff(),)).fetchone()[0]:
                 return self.respond({'error':'Wait for existing live scans to finish before starting a campaign.'},429)
@@ -1011,11 +1060,11 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         sid=secrets.token_hex(16)
                         points=[{**p,'status':'pending','rank':None,'competitors':[]} for p in grid(*center,size,spacing)]
-                        c.execute('INSERT INTO scans(id,account_id,business_id,created,keyword,size,spacing,credits,mode,results,status,center_lat,center_lng,campaign_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(sid,aid,b['id'],created,word,size,spacing,size*size,'live',json.dumps(points),'running',*center,cid))
+                        c.execute('INSERT INTO scans(id,account_id,business_id,created,keyword,size,spacing,credits,mode,results,status,center_lat,center_lng,campaign_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(sid,aid,b['id'],created,word,size,spacing,scan_units('google_maps',size),'live',json.dumps(points),'running',*center,cid))
                         jobs.append(sid); scan_ids.append(sid)
             c.commit()
             for sid in jobs: start_background(sid)
-            return self.respond({'id':cid,'scan_ids':scan_ids,'credits':count},201)
+            return self.respond({'id':cid,'scan_ids':scan_ids,'credits':count*CREDITS_PER_POINT['google_maps']},201)
         if path == '/api/buy-credits':
             pack = next((k for k in CREDIT_PACKS if k['id'] == data.get('pack')), None)
             if not pack:
@@ -1035,8 +1084,8 @@ class Handler(BaseHTTPRequestHandler):
                 below = data.get('below')
                 if not pack:
                     raise ValueError('Choose a credit pack to refill with.')
-                if type(below) is not int or not 100 <= below <= 50000:
-                    raise ValueError('Choose a refill level between 100 and 50,000 credits.')
+                if type(below) is not int or not 100 * CREDIT_SCALE <= below <= 50000 * CREDIT_SCALE:
+                    raise ValueError(f'Choose a refill level between {100 * CREDIT_SCALE:,} and {50000 * CREDIT_SCALE:,} credits.')
                 ledger['auto'] = {'enabled': True, 'below': below, 'pack': pack['id'], 'month': old.get('month'), 'count': old.get('count', 0)}
                 message = f'Auto-refill is on. When you have fewer than {below:,} credits left, {pack["credits"]:,} credits are added (checked each time you run a scan, at most {MAX_AUTO_REFILLS} times a month).'
             else:
