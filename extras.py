@@ -671,7 +671,11 @@ def affiliate_me(handler, c, account):
     base = (handler.headers.get('X-Forwarded-Proto') or 'https') + '://' + (handler.headers.get('Host') or 'localhost')
     if not aff:
         return {'affiliate': None}
-    return {'affiliate': {'code': aff['code'], 'status': aff['status'], 'payout_email': aff['payout_email'], 'created': aff['created'],
+    refs = []
+    for r in c.execute("SELECT r.created, r.status, acc.email, acc.plan FROM referrals r JOIN accounts acc ON acc.id=r.account_id WHERE r.affiliate_id=? ORDER BY r.created DESC LIMIT 50", (aff['id'],)).fetchall():
+        name, _, dom = r['email'].partition('@')
+        refs.append({'when': r['created'][:10], 'who': (name[:1] + '***@' + dom), 'status': 'counted' if r['status'] == 'active' else 'not counted', 'plan': 'free signup'})
+    return {'affiliate': {'code': aff['code'], 'referrals': refs, 'status': aff['status'], 'payout_email': aff['payout_email'], 'created': aff['created'],
                           'link': f"{base}/r/{aff['code']}", **_aff_stats(c, aff['id'], aff['code'])}}
 
 

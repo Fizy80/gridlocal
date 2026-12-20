@@ -20,12 +20,27 @@
  function stats(a) {
   return `<div class="aff-stats"><div><small>Clicks</small><b>${a.clicks}</b></div><div><small>Signups</small><b>${a.signups}</b></div><div><small>Paying</small><b>${a.paying}</b></div><div><small>Pending earnings</small><b>$${a.pending_earnings.toFixed(2)}</b></div></div>`;
  }
+
+ const LOGO = c => `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="64" viewBox="0 0 240 64"><rect width="240" height="64" rx="12" fill="${c[0]}"/><g stroke="${c[1]}" stroke-width="2" fill="none"><rect x="14" y="14" width="36" height="36" rx="4"/><path d="M26 14v36M38 14v36M14 26h36M14 38h36"/></g><circle cx="38" cy="26" r="5" fill="#ff7a1a"/><text x="62" y="41" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="700" fill="${c[1]}">Gridlocal</text></svg>`;
+ const dl = (svg, name) => `<a download="${name}" href="data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}">Download ${name}</a>`;
+ function kitBox(a) {
+  const link = a.link;
+  const pitch = [
+   ['Short pitch', `Gridlocal shows exactly where a local business ranks on Google Maps, Apple Maps and AI answers, block by block across a city grid. Cheaper than Local Falcon, with AI search tracking built in. Try it: ${link}`],
+   ['Tweet / post', `Want to see how your business really ranks across town, not just from your office? Gridlocal maps it on a grid, including AI Mode and AI Overviews. ${link}`],
+   ['Email blurb', `I have been using Gridlocal to check local rankings on a map grid. It covers Google Maps, Apple Maps and AI answers at about 20% less than Local Falcon. You can look around with a free demo workspace here: ${link}`]];
+  return `<div class="aff-box"><h3>Affiliate kit</h3><p class="muted" style="font-size:12.5px">Your tracked link already sends visitors to a free demo workspace, so they can try a scan before paying. Please do not bid on the Gridlocal name in ads or claim to be Gridlocal.</p>${pitch.map(([t, x], i) => `<p style="margin:12px 0 4px"><b>${t}</b> <button type="button" class="secondary small" data-copy="${i}">Copy</button></p><textarea readonly rows="3" id="aff-pitch-${i}" style="width:100%;font-size:13px;padding:8px">${E(x)}</textarea>`).join('')}<p style="margin-top:12px"><b>Logos</b><br>${dl(LOGO(['#0d0e0f', '#ffffff']), 'gridlocal-logo-dark.svg')} · ${dl(LOGO(['#ffffff', '#0d0e0f']), 'gridlocal-logo-light.svg')}</p></div>`;
+ }
+ function referred(a) {
+  const rows = (a.referrals || []).map(r => `<tr><td>${E(r.when)}</td><td>${E(r.who)}</td><td>${E(r.plan)}</td><td>${E(r.status)}</td></tr>`).join('');
+  return `<div class="aff-box"><h3>Your referrals</h3>${rows ? `<table class="aff-tbl"><thead><tr><th>Signed up</th><th>Customer</th><th>Plan</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">No signups yet. Share your link to get started.</p>'}</div>`;
+ }
  function mine() {
   const a = data && data.affiliate;
   const terms = `<ul><li>25% of gross profit (their payment minus the provider cost of their scans) on each collected payment for 12 months.</li><li>60-day tracking cookie. One commission per customer: the first valid referral wins.</li><li>No self-referrals and no bidding on the Gridlocal brand name in ads.</li><li>Refunds and chargebacks are clawed back.</li><li>Payouts: $50 minimum, monthly, about 30 days after collection, by Interac e-transfer (Canada only).</li></ul>`;
   if (!a) return `<div class="aff-box"><h3>Join the affiliate program</h3>${terms}<form class="aff-form" id="aff-apply"><label for="aff-email">Interac e-transfer email (Canada only)</label><input id="aff-email" type="email" required maxlength="254" placeholder="you@example.ca"><label style="font-weight:400"><input type="checkbox" id="aff-agree"> I agree to the terms above.</label><p><button class="primary" type="submit">Apply</button></p><p class="muted" id="aff-err" style="color:#c4452a"></p></form></div>`;
   return `<div class="aff-box"><h3>Your link <span class="aff-tag ${E(a.status)}">${E(a.status)}</span></h3>${a.status === 'pending' ? '<p class="muted">Your application is waiting for approval. Your link already tracks clicks and signups, and earnings count once you are approved.</p>' : ''}${a.status === 'suspended' ? '<p class="muted">This affiliate account is suspended. Contact support.</p>' : ''}<div class="aff-link"><input readonly id="aff-url" value="${E(a.link)}"><button type="button" id="aff-copy">Copy</button></div>${stats(a)}<p class="muted" style="font-size:12.5px">${E(a.payout_note)} Flagged signups (same email or network as you) are not counted: ${a.flagged}.</p>
-  <form class="aff-form" id="aff-apply"><label for="aff-email">E-transfer email (Canada only)</label><input id="aff-email" type="email" required maxlength="254" value="${E(a.payout_email)}"><input type="hidden" id="aff-agree" value="1"> <button type="submit">Update</button><p class="muted" id="aff-err" style="color:#c4452a"></p></form></div><div class="aff-box"><h3>Program terms</h3>${terms}</div>`;
+  <form class="aff-form" id="aff-apply"><label for="aff-email">E-transfer email (Canada only)</label><input id="aff-email" type="email" required maxlength="254" value="${E(a.payout_email)}"><input type="hidden" id="aff-agree" value="1"> <button type="submit">Update</button><p class="muted" id="aff-err" style="color:#c4452a"></p></form></div>${referred(a)}${kitBox(a)}<div class="aff-box"><h3>Program terms</h3>${terms}</div>`;
  }
  function adminPanel() {
   if (!admin) return '';
@@ -48,6 +63,7 @@
   catch (x) { err.textContent = x.message; }
  });
  section.addEventListener('click', async e => {
+  const cp = e.target.closest('[data-copy]'); if (cp) { const t = document.getElementById('aff-pitch-' + cp.dataset.copy); try { await navigator.clipboard.writeText(t.value); } catch (_) { t.select(); document.execCommand('copy'); } toast('Copied.'); return; }
   if (e.target.id === 'aff-copy') { const i = document.getElementById('aff-url'); try { await navigator.clipboard.writeText(i.value); } catch (_) { i.select(); document.execCommand('copy'); } toast('Link copied.'); return; }
   const b = e.target.closest('[data-aff]');
   if (b) { try { await api('admin/affiliates/status', { id: b.dataset.aff, status: b.dataset.st }); admin = await api('admin/affiliates'); draw(); } catch (x) { toast(x.message); } }
