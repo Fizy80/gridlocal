@@ -612,6 +612,18 @@ def public_scan(row, details=False, admin=False):
     s.pop('lease_until', None)
     points = json.loads(s.pop('results'))
     s['metrics'] = metrics(points)
+    if not details:
+        # One letter per grid point so the History list can draw a thumbnail heatmap without loading every scan.
+        n = int(s.get('size') or 0)
+        if n and len(points) == n * n:
+            def heat(p):
+                if p.get('status') and p.get('status') != 'complete':
+                    return 'x'
+                r = p.get('rank')
+                if r is None:
+                    return 'y' if p.get('mentioned') else 'r'
+                return 'g' if r <= 3 else 'l' if r <= 7 else 'y' if r <= 10 else 'o' if r <= 20 else 'r'
+            s['heat'] = ''.join(heat(p) for p in points)
     if details:
         s['points'] = points
         if s['mode'] == 'live':
