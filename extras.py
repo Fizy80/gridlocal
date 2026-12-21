@@ -539,6 +539,8 @@ def handle_get(handler, c, account, path):
         return handler.respond(plan_matrix(_server(handler)))
     if path == '/api/affiliate':
         return handler.respond(affiliate_me(handler, c, account))
+    if path == '/api/affiliate/statement':
+        return affiliate_statement(handler, c, account)
     if path == '/api/admin/affiliates':
         if not _server(handler).is_admin(account['email']):
             return handler.respond({'error': 'Admins only.'}, 403)
@@ -621,6 +623,10 @@ def handle_post(handler, c, account, aid, path, data):
         return view_as_start(handler, c, account, data)
     if path == '/api/affiliate/apply':
         return affiliate_apply(handler, c, account, aid, data)
+    if path == '/api/admin/affiliates/payout':
+        if not _server(handler).is_admin(account['email']):
+            return handler.respond({'error': 'Admins only.'}, 403)
+        return admin_affiliate_payout(handler, c, data)
     if path == '/api/admin/affiliates/status':
         if not _server(handler).is_admin(account['email']):
             return handler.respond({'error': 'Admins only.'}, 403)
@@ -650,6 +656,8 @@ def _ensure_affiliate_tables(c):
     c.execute('''CREATE TABLE IF NOT EXISTS affiliate_clicks (id TEXT PRIMARY KEY, code TEXT NOT NULL, created TEXT NOT NULL, ip_hash TEXT NOT NULL)''')
     c.execute('''CREATE TABLE IF NOT EXISTS referrals (account_id TEXT PRIMARY KEY, affiliate_id TEXT NOT NULL, created TEXT NOT NULL,
         status TEXT NOT NULL, flag TEXT NOT NULL DEFAULT '')''')
+    c.execute('''CREATE TABLE IF NOT EXISTS payments (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, created TEXT NOT NULL, amount REAL NOT NULL, kind TEXT NOT NULL, months INTEGER NOT NULL DEFAULT 1)''')
+    c.execute('''CREATE TABLE IF NOT EXISTS affiliate_payouts (id TEXT PRIMARY KEY, affiliate_id TEXT NOT NULL, created TEXT NOT NULL, through_month TEXT NOT NULL, amount REAL NOT NULL)''')
 
 
 def _now():
@@ -702,10 +710,11 @@ def referral_redirect(handler, c, path):
     return True
 
 
-def attribute_signup(handler, c, aid, email):
+def attribute_signup(handler, c, aid, email, typed=''):
     """Called after a NEW account is created. Never raises and never blocks sign-up."""
     try:
-        code = _cookie_value(handler, REF_COOKIE).lower()
+        typed = str(typed or '').strip().lower()
+        code = typed if _valid_code(typed) else _cookie_value(handler, REF_COOKIE).lower()
         if not _valid_code(code) or email.lower().endswith('@example.test'):
             return
         _ensure_affiliate_tables(c)
@@ -724,12 +733,128 @@ def attribute_signup(handler, c, aid, email):
         pass
 
 
+# ---- commissions, statements, payouts and the referred-customer bonus (all on DEMO payments until checkout is live) ----
+COMMISSION_PCT = 25
+COMMISSION_MONTHS = 12
+PAYOUT_MIN = 50.0
+HOLD_DAYS = 30
+BONUS_CREDITS = 500
+BONUS_DAYS = 30
+
+
+def _month_add(m, n):
+    y, mo = int(m[:4]), int(m[5:7])
+    t = y * 12 + mo - 1 + n
+    return '%04d-%02d' % (t // 12, t % 12 + 1)
+
+
+def record_payment(c, aid, amount, kind, months=1):
+    """Log a (demo) collected payment. A referred customer's first payment grants the one-time signup bonus. Never raises."""
+    try:
+        if not amount or amount <= 0:
+            return
+        _ensure_affiliate_tables(c)
+        acct = c.execute('SELECT email FROM accounts WHERE id=?', (aid,)).fetchone()
+        if not acct or acct['email'].endswith('@example.test') or (SERVER is not None and SERVER.is_admin(acct['email'])):
+            return
+        c.execute('INSERT INTO payments(id,account_id,created,amount,kind,months) VALUES (?,?,?,?,?,?)',
+                  (_secrets.token_hex(8), aid, _now(), round(float(amount), 2), kind, int(months)))
+        ref = c.execute("SELECT r.status, a.status AS astatus FROM referrals r JOIN affiliates a ON a.id=r.affiliate_id WHERE r.account_id=?", (aid,)).fetchone()
+        if ref and ref['status'] == 'active' and ref['astatus'] != 'suspended':
+            _grant_bonus(c, aid)
+    except Exception:
+        pass
+
+
+def _grant_bonus(c, aid):
+    key = 'refbonus:' + aid
+    if c.execute('SELECT 1 FROM serp_cache WHERE key=?', (key,)).fetchone():
+        return
+    now = dt.datetime.now(dt.timezone.utc)
+    ledger = SERVER.credit_ledger(c, aid)
+    ledger['bonus'] = {'credits': BONUS_CREDITS, 'granted': now.isoformat(), 'expires': (now + dt.timedelta(days=BONUS_DAYS)).isoformat()}
+    SERVER.save_ledger(c, aid, ledger)
+    c.execute('INSERT INTO serp_cache(key,created,results) VALUES (?,?,?)', (key, time.time(), json.dumps({'credits': BONUS_CREDITS, 'at': now.isoformat()})))
+
+
+def _commission_rows(c, aff_id):
+    """One row per referred customer per month, limited to each customer's first 12 months. Annual payments count a twelfth a month."""
+    _ensure_affiliate_tables(c)
+    now = dt.datetime.now(dt.timezone.utc)
+    now_m = now.strftime('%Y-%m')
+    paid_through = c.execute('SELECT MAX(through_month) AS m FROM affiliate_payouts WHERE affiliate_id=?', (aff_id,)).fetchone()['m'] or ''
+    out = []
+    for ref in c.execute("SELECT account_id FROM referrals WHERE affiliate_id=? AND status='active'", (aff_id,)).fetchall():
+        pays = c.execute('SELECT created, amount, months FROM payments WHERE account_id=? ORDER BY created', (ref['account_id'],)).fetchall()
+        if not pays:
+            continue
+        acct = c.execute('SELECT email FROM accounts WHERE id=?', (ref['account_id'],)).fetchone()
+        name, _, dom = (acct['email'] if acct else '?@?').partition('@')
+        first = pays[0]['created'][:7]
+        rev = {}
+        for p in pays:
+            for i in range(int(p['months'])):
+                m = _month_add(p['created'][:7], i)
+                if m > now_m:
+                    break
+                rev[m] = rev.get(m, 0.0) + float(p['amount']) / int(p['months'])
+        for m, r in sorted(rev.items()):
+            if m >= _month_add(first, COMMISSION_MONTHS):
+                continue
+            cost = float(c.execute("SELECT COALESCE(SUM(cost),0) AS x FROM scans WHERE account_id=? AND mode='live' AND created LIKE ?", (ref['account_id'], m + '%')).fetchone()['x'])
+            gp = max(0.0, r - cost)
+            ready = (dt.datetime.fromisoformat(_month_add(m, 1) + '-01T00:00:00+00:00') + dt.timedelta(days=HOLD_DAYS)) <= now
+            status = 'paid' if m <= paid_through else ('approved' if ready else 'pending')
+            out.append({'month': m, 'account_id': ref['account_id'], 'customer': name[:1] + '***@' + dom, 'revenue': round(r, 2), 'provider_cost': round(cost, 4),
+                        'gross_profit': round(gp, 2), 'commission': round(gp * COMMISSION_PCT / 100, 2), 'status': status})
+    return out
+
+
+def affiliate_money(c, aff_id):
+    rows = _commission_rows(c, aff_id)
+    paid_total = float(c.execute('SELECT COALESCE(SUM(amount),0) AS x FROM affiliate_payouts WHERE affiliate_id=?', (aff_id,)).fetchone()['x'])
+    s = lambda st: round(sum(r['commission'] for r in rows if r['status'] == st), 2)
+    return {'paying': len({r['account_id'] for r in rows}), 'earned': round(sum(r['commission'] for r in rows), 2), 'pending': s('pending'),
+            'owed': s('approved'), 'paid': round(paid_total, 2), 'payout_min': PAYOUT_MIN}, rows
+
+
+def affiliate_statement(handler, c, account):
+    from urllib.parse import urlparse, parse_qs
+    aff = c.execute('SELECT * FROM affiliates WHERE account_id=?', (account['id'],)).fetchone()
+    if not aff:
+        return handler.respond({'error': 'Join the affiliate program first.'}, 404)
+    summary, rows = affiliate_money(c, aff['id'])
+    months = sorted({r['month'] for r in rows}, reverse=True)
+    want = (parse_qs(urlparse(handler.path).query).get('month') or [''])[0] or (months[0] if months else _month())
+    mine = [{k: v for k, v in r.items() if k != 'account_id'} for r in rows if r['month'] == want]
+    return handler.respond({'month': want, 'months': months, 'rows': mine, 'total': round(sum(r['commission'] for r in mine), 2),
+                            'demo': True, 'note': 'Demo figures: commissions are based on demo purchases until checkout is live, and nothing is paid out yet. '
+                                                  'Commission is 25% of gross profit (revenue minus the provider cost of the customer\'s scans) for a customer\'s first 12 months, approved 30 days after month end.'})
+
+
+def admin_affiliate_payout(handler, c, data):
+    _ensure_affiliate_tables(c)
+    aff_id = str((data or {}).get('id', ''))
+    if not c.execute('SELECT 1 FROM affiliates WHERE id=?', (aff_id,)).fetchone():
+        return handler.respond({'error': 'Affiliate not found.'}, 404)
+    summary, rows = affiliate_money(c, aff_id)
+    due = [r for r in rows if r['status'] == 'approved']
+    if summary['owed'] < PAYOUT_MIN:
+        return handler.respond({'error': 'Nothing to pay yet: approved commission is $%.2f and the minimum payout is $%.0f.' % (summary['owed'], PAYOUT_MIN)}, 400)
+    through = max(r['month'] for r in due)
+    c.execute('INSERT INTO affiliate_payouts(id,affiliate_id,created,through_month,amount) VALUES (?,?,?,?,?)', (_secrets.token_hex(8), aff_id, _now(), through, summary['owed']))
+    c.commit()
+    return handler.respond({'ok': True, 'paid': summary['owed'], 'through': through})
+
+
 def _aff_stats(c, aff_id, code):
     clicks = c.execute('SELECT COUNT(*) AS n FROM affiliate_clicks WHERE code=?', (code,)).fetchone()['n']
     signups = c.execute("SELECT COUNT(*) AS n FROM referrals WHERE affiliate_id=? AND status='active'", (aff_id,)).fetchone()['n']
     flagged = c.execute("SELECT COUNT(*) AS n FROM referrals WHERE affiliate_id=? AND status='flagged'", (aff_id,)).fetchone()['n']
-    return {'clicks': clicks, 'signups': signups, 'flagged': flagged, 'paying': 0, 'pending_earnings': 0.0,
-            'payout_note': 'Commissions start accruing once checkout is live. Nothing is owed yet.'}
+    m, _rows = affiliate_money(c, aff_id)
+    return {'clicks': clicks, 'signups': signups, 'flagged': flagged, 'paying': m['paying'], 'pending_earnings': m['pending'], 'earned': m['earned'],
+            'owed': m['owed'], 'paid': m['paid'], 'payout_min': m['payout_min'],
+            'payout_note': 'Demo figures from demo purchases. Commission is approved 30 days after each month ends, and paid once approved commission reaches $%.0f.' % PAYOUT_MIN}
 
 
 def affiliate_me(handler, c, account):

@@ -468,10 +468,12 @@ def credit_status(c, account, used):
     if bought and since:
         rows = c.execute("SELECT substr(created,1,7) AS m, COALESCE(SUM(credits),0) AS n FROM scans WHERE account_id=? AND created>=? GROUP BY substr(created,1,7)", (aid, since)).fetchall()
         consumed = sum(max(0, int(r['n'])-plan) for r in rows)
-    plan_left = max(0, plan-used)
+    bonus = ledger.get('bonus') or {}
+    bonus_now = int(bonus.get('credits', 0)) if bonus.get('expires', '') > dt.datetime.now(dt.timezone.utc).isoformat() else 0
+    plan_left = max(0, plan+bonus_now-used)
     bought_left = max(0, bought-consumed)
     return {'plan_left': plan_left, 'bought_left': bought_left, 'left': plan_left+bought_left, 'limit': used+plan_left+bought_left,
-            'auto': ledger.get('auto') or {'enabled': False}}
+            'auto': ledger.get('auto') or {'enabled': False}, 'bonus': {'credits': bonus_now, 'expires': bonus.get('expires')} if bonus_now else None}
 
 def add_credits(c, aid, pack):
     ledger = credit_ledger(c, aid)
@@ -483,7 +485,8 @@ def add_credits(c, aid, pack):
     by_month = ledger.setdefault('by_month', {})
     by_month[month] = round(float(by_month.get(month, 0)) + pack['price'], 2)
     save_ledger(c, aid, ledger)
-    return ledger
+    extras.record_payment(c, aid, pack['price'], 'pack')
+    return credit_ledger(c, aid)   # reload: the first payment of a referred customer may have added the signup bonus
 
 def maybe_autorefill(c, account, used):
     """Buy the customer's chosen pack when their credits drop below the level they set (at most MAX_AUTO_REFILLS a month).
@@ -917,7 +920,7 @@ class Handler(BaseHTTPRequestHandler):
                 name = text_field(data, 'name', 2, 80)
                 c.execute('INSERT INTO accounts(id,email,password,name) VALUES (?,?,?,?)', (aid, email, password_hash(password), name))
                 self.seed_workspace(c, aid)
-                extras.attribute_signup(self, c, aid, email)
+                extras.attribute_signup(self, c, aid, email, data.get('ref') if path != '/api/google' else '')
             cookie = self.session(c, aid)
             c.commit()
             return self.respond({'ok': True}, cookie=cookie)
@@ -940,7 +943,7 @@ class Handler(BaseHTTPRequestHandler):
                     name = 'My workspace'
                 c.execute('INSERT INTO accounts(id,email,password,name) VALUES (?,?,?,?)', (aid, email, 'google:' + secrets.token_hex(32), name))
                 self.seed_workspace(c, aid)
-                extras.attribute_signup(self, c, aid, email)
+                extras.attribute_signup(self, c, aid, email, data.get('ref') if path != '/api/google' else '')
             cookie = self.session(c, aid)
             c.commit()
             return self.respond({'ok': True}, cookie=cookie)
@@ -1122,6 +1125,7 @@ class Handler(BaseHTTPRequestHandler):
             if interval != before['interval'] or plan != a['plan'] or not before['since']:
                 c.execute('INSERT INTO serp_cache(key,created,results) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET created=excluded.created, results=excluded.results',
                           ('billing:' + aid, time.time(), json.dumps({'interval': interval, 'since': dt.datetime.now(dt.timezone.utc).isoformat()})))
+                extras.record_payment(c, aid, PLANS[plan]['annual_price'] if interval == 'annual' else PLANS[plan]['price'], 'plan-' + interval, 12 if interval == 'annual' else 1)
             c.commit()
             return self.respond({'ok': True, 'message': f'Demo plan updated ({interval}). No payment was taken.'})
         handled = extras.handle_post(self, c, a, aid, path, data)
