@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 import provider
 import searchapi
 import extras
+import stripe_billing
 
 
 class _ModuleProxy:
@@ -811,7 +812,7 @@ class Handler(BaseHTTPRequestHandler):
                         item['business_ids'] = [r['business_id'] for r in c.execute('SELECT business_id FROM location_group_members WHERE group_id=?', (group['id'],))]
                         groups.append(item)
                     ready = {k: {**v, 'live': platform_ready(k, account['email']), 'coming_soon': not v['live']} for k, v in PLATFORMS.items()}
-                    return self.respond({'account': {'name': account['name'], 'email': account['email'], 'plan': account['plan'], 'admin': is_admin(account['email'])}, 'businesses': businesses, 'scans': scans, 'campaigns': campaigns, 'groups': groups, 'used': used, 'plans': PLANS, 'credit_rates': CREDITS_PER_POINT, 'credit_scale': CREDIT_SCALE, 'billing': billing_of(c, aid), 'city_run_credits': CITY_RUN_CREDITS, 'credit': credit_status(c, account, used), 'credit_packs': CREDIT_PACKS, **({'spend': month_spend(c, aid), 'margin': safe_margin(c)} if admin else {}), 'platforms': ready, 'live_ready': any(v['live'] for v in ready.values()), 'mode': 'live' if any(v['live'] for v in ready.values()) else 'setup'})
+                    return self.respond({'account': {'name': account['name'], 'email': account['email'], 'plan': account['plan'], 'admin': is_admin(account['email'])}, 'businesses': businesses, 'scans': scans, 'campaigns': campaigns, 'groups': groups, 'used': used, 'plans': PLANS, 'credit_rates': CREDITS_PER_POINT, 'credit_scale': CREDIT_SCALE, 'billing': billing_of(c, aid), 'stripe': {'enabled': stripe_billing.enabled(), 'test': stripe_billing.test_mode(), 'customer': bool(stripe_billing._customer_of(c, aid)) if stripe_billing.enabled() else False}, 'city_run_credits': CITY_RUN_CREDITS, 'credit': credit_status(c, account, used), 'credit_packs': CREDIT_PACKS, **({'spend': month_spend(c, aid), 'margin': safe_margin(c)} if admin else {}), 'platforms': ready, 'live_ready': any(v['live'] for v in ready.values()), 'mode': 'live' if any(v['live'] for v in ready.values()) else 'setup'})
                 if path == '/api/analytics':
                     return self.respond(analytics(c, aid))
                 if path.startswith('/api/scans/'):
@@ -837,6 +838,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        if urlparse(self.path).path == '/api/stripe/webhook':
+            return self.stripe_webhook()
         if self.headers.get('X-View-As'):
             return self.respond({'error': 'Read-only preview: nothing was changed. Exit the preview to make changes.'}, 403)
         # JSON-only writes and strict origin checking protect against cross-site requests.
@@ -1111,6 +1114,12 @@ class Handler(BaseHTTPRequestHandler):
             save_ledger(c, aid, ledger)
             c.commit()
             return self.respond({'ok': True, 'message': message})
+        if path == '/api/checkout':
+            return stripe_billing.checkout(self, c, a, aid, data, PLANS, CREDIT_PACKS)
+        if path == '/api/billing-portal':
+            return stripe_billing.portal(self, c, a, aid)
+        if stripe_billing.enabled() and path in ('/api/demo-plan', '/api/buy-credits', '/api/auto-refill'):
+            return self.respond({'error': 'Use the checkout buttons: demo purchases are turned off now that payments are connected.'}, 403)
         if path == '/api/demo-plan':
             if provider.configured():
                 return self.respond({'error': 'Plan switching is disabled while real scans are enabled. Payment integration is not yet configured.'}, 403)
@@ -1132,6 +1141,33 @@ class Handler(BaseHTTPRequestHandler):
         if handled is not None:
             return handled
         return self.respond({'error': 'Not found.'}, 404)
+
+    def stripe_webhook(self):
+        secret = os.environ.get('STRIPE_WEBHOOK_SECRET', '')
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 1048576:
+                return self.respond({'error': 'Invalid request size.'}, 400)
+            raw = self.rfile.read(length)
+        except ValueError:
+            return self.respond({'error': 'Invalid request.'}, 400)
+        if not secret or not stripe_billing.verify(raw, self.headers.get('Stripe-Signature', ''), secret):
+            return self.respond({'error': 'Bad signature.'}, 400)
+        try:
+            event = json.loads(raw)
+            with connect() as c:
+                c.execute('BEGIN IMMEDIATE')
+                key = 'stripeevt:' + str(event.get('id'))
+                if c.execute('SELECT 1 FROM serp_cache WHERE key=?', (key,)).fetchone():
+                    return self.respond({'ok': True, 'duplicate': True})
+                note = stripe_billing.handle_event(c, extras.SERVER, extras, event)
+                c.execute('INSERT INTO serp_cache(key,created,results) VALUES (?,?,?)', (key, time.time(), json.dumps({'type': event.get('type'), 'note': note})))
+                c.commit()
+            return self.respond({'ok': True, 'note': note})
+        except ValueError as e:
+            return self.respond({'error': str(e)}, 500)   # Stripe retries non-2xx responses
+        except Exception:
+            return self.respond({'error': 'Could not process the event.'}, 500)
 
     def seed_workspace(self, c, aid):
         bid = secrets.token_hex(16)

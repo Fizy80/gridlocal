@@ -20,11 +20,11 @@
    host.before(bar);
    bar.addEventListener('click', e => { const b = e.target.closest('button[data-interval]'); if (!b) return; chosen = b.dataset.interval; apply(); });
   }
-  const barHtml = `<span class="muted" style="font-size:13px">Billing</span>` + ['monthly', 'annual'].map(i => `<button type="button" class="${pick() === i ? 'primary' : 'secondary'} small" data-interval="${i}">${i === 'monthly' ? 'Monthly' : 'Annual · Save 20%'}</button>`).join('') + `<span class="muted" style="font-size:12px">Demo only: no payment is taken. Credits arrive monthly on either option.</span>`;
+  const barHtml = `<span class="muted" style="font-size:13px">Billing</span>` + ['monthly', 'annual'].map(i => `<button type="button" class="${pick() === i ? 'primary' : 'secondary'} small" data-interval="${i}">${i === 'monthly' ? 'Monthly' : 'Annual · Save 20%'}</button>`).join('') + (state.stripe && state.stripe.enabled ? (state.stripe.customer ? `<button type="button" class="secondary small" data-portal="1">Manage billing</button>` : '') + `<span class="muted" style="font-size:12px">Credits arrive monthly on either option.${state.stripe.test ? ' Stripe TEST MODE.' : ''}</span>` : `<span class="muted" style="font-size:12px">Demo only: no payment is taken. Credits arrive monthly on either option.</span>`);
   if (bar.dataset.html !== barHtml) { bar.dataset.html = barHtml; bar.innerHTML = barHtml; }
   const ids = Object.keys(state.plans);
   host.querySelectorAll('article.plan-card').forEach((card, i) => {
-   const id = ids[i]; const key = [id, state.account.plan, pick(), current(), state.live_ready].join('|'); if (!id || card.dataset.live === key) return;
+   const id = ids[i]; const key = [id, state.account.plan, pick(), current(), state.live_ready, !!(state.stripe && state.stripe.enabled)].join('|'); if (!id || card.dataset.live === key) return;
    const lines = matrix.rows.filter(r => !SKIP.includes(r.label)).map(r => `<p>${esc(fmt(r.label, r.values[id]))}</p>`).join('');
    const btn = card.querySelector('button[data-plan]'), price = card.querySelector('.price');
    if (!btn || !price) return;
@@ -38,6 +38,15 @@
     price.insertAdjacentHTML('afterend', `<p class="muted" style="font-size:12.5px">or ${money(pl.annual_monthly)} USD/mo billed yearly (save ${money(pl.annual_saving)})</p>`);
    }
    const here = state.account.plan === id;
+   const sp = state.stripe && state.stripe.enabled;
+   if (sp) {
+    btn.removeAttribute('data-plan');
+    btn.dataset.checkoutPlan = id;
+    const same = here && pick() === current();
+    btn.disabled = same; btn.className = same ? 'secondary full' : 'primary full';
+    btn.textContent = same ? 'Current plan' : here ? `Switch to ${pick()} billing` : `Subscribe to ${pl.name} (${pick()})`;
+    const tiny = card.querySelector('p.tiny'); if (tiny) tiny.textContent = 'All prices in US dollars (USD). Secure payment by Stripe.' + (state.stripe.test ? ' TEST MODE: use card 4242 4242 4242 4242, no real charge.' : '');
+   } else
    if (!state.live_ready) {
     if (here && pick() !== current()) { btn.disabled = false; btn.className = 'primary full'; btn.textContent = pick() === 'annual' ? 'Switch to annual (demo)' : 'Switch to monthly (demo)'; }
     else if (!here) btn.textContent = `Try ${pl.name} ${pick() === 'annual' ? 'annual ' : ''}in demo`;
@@ -49,4 +58,16 @@
  new MutationObserver(() => apply()).observe(document.getElementById('plans'), { childList: true });
  setInterval(apply, 1500);
  apply();
+ // Real checkout: plan and pack buttons open Stripe Checkout; the plan or credits are granted only after the payment webhook.
+ const go = async (body) => { try { const r = await baseApi('checkout', body); location.href = r.url; } catch (e) { toast(e.message); } };
+ document.addEventListener('click', async e => {
+  if (!(state && state.stripe && state.stripe.enabled)) return;
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.checkoutPlan) { e.preventDefault(); e.stopImmediatePropagation(); go({ kind: 'plan', plan: b.dataset.checkoutPlan, interval: pick() }); return; }
+  if (b.dataset.buy) { e.preventDefault(); e.stopImmediatePropagation(); go({ kind: 'pack', pack: b.dataset.buy }); return; }
+  if (b.dataset.autosave) { e.preventDefault(); e.stopImmediatePropagation(); toast('Auto-refill is not available yet with real payments. Buy a pack any time.'); return; }
+  if (b.dataset.portal) { e.preventDefault(); try { const r = await baseApi('billing-portal', {}); location.href = r.url; } catch (x) { toast(x.message); } }
+ }, true);
+ if (/[?&]checkout=success/.test(location.search)) { history.replaceState(null, '', location.pathname); setTimeout(async () => { toast('Payment received. Your plan or credits update within a few seconds.'); try { await refresh(); } catch (_) {} }, 1500); }
+ if (/[?&]checkout=cancel/.test(location.search)) { history.replaceState(null, '', location.pathname); setTimeout(() => toast('Checkout cancelled. Nothing was charged.'), 1500); }
 })();

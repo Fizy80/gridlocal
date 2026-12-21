@@ -766,6 +766,16 @@ def record_payment(c, aid, amount, kind, months=1):
         pass
 
 
+def record_refund(c, aid, amount):
+    """A refund or dispute reduces the customer's revenue for commission purposes (negative payment, this month). Never raises."""
+    try:
+        _ensure_affiliate_tables(c)
+        c.execute('INSERT INTO payments(id,account_id,created,amount,kind,months) VALUES (?,?,?,?,?,?)',
+                  (_secrets.token_hex(8), aid, _now(), -round(float(amount), 2), 'refund', 1))
+    except Exception:
+        pass
+
+
 def _grant_bonus(c, aid):
     key = 'refbonus:' + aid
     if c.execute('SELECT 1 FROM serp_cache WHERE key=?', (key,)).fetchone():
