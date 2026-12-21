@@ -750,7 +750,7 @@ def affiliate_apply(handler, c, account, aid, data):
     _ensure_affiliate_tables(c)
     email = str((data or {}).get('payout_email', '')).strip()
     if not _EMAIL_RE.match(email) or len(email) > 254:
-        return handler.respond({'error': 'Enter a valid Interac e-transfer email address (Canadian bank accounts only).'}, 400)
+        return handler.respond({'error': 'Enter a valid payout email address.'}, 400)
     if not (data or {}).get('agree'):
         return handler.respond({'error': 'Please accept the affiliate terms.'}, 400)
     aff = c.execute('SELECT * FROM affiliates WHERE account_id=?', (aid,)).fetchone()
