@@ -34,8 +34,8 @@
   $('lp-try-out').innerHTML = `<span class="eyebrow">Sample scan</span><h3 style="margin-top:6px">${E(name)} · “${E(kw)}”</h3>
    <div class="lp-map" style="grid-template-columns:repeat(${n},1fr);gap:${n > 7 ? 5 : 8}px">${g.map((v, i) => `<i class="${cls(v)}${i === (g.length - 1) / 2 ? ' me' : ''}" style="${n > 7 ? 'font-size:10px' : ''}">${v > 20 ? '20+' : v}</i>`).join('')}</div>
    <div class="lp-cap"><span>Average rank ${a} · Top 3 at ${top}% of points</span><span>${g.length} points · ${g.length * rate} credits</span></div>
-   <p class="lp-fine" style="margin:10px 0 12px">Sample data made up from what you typed. Create a free account to scan your real business.</p>
-   <button class="primary" data-lp="free" type="button">Start free, scan my business</button>`;
+   <p class="lp-fine" style="margin:10px 0 12px">Sample data made up from what you typed. Choose a plan to scan your real business.</p>
+   <button class="primary" data-lp="start" type="button">Choose a plan, scan my business</button>`;
  }
  const root = document.createElement('div');
  root.id = 'landing'; root.hidden = true;
@@ -47,8 +47,8 @@
   <span class="eyebrow">Local rank tracking, street by street</span>
   <h1>See where customers find you. <em>Block by block.</em></h1>
   <p class="lead">Gridlocal scans your Google Maps, Apple Maps and Google AI rankings from a grid of points around your business, so you can see exactly which neighborhoods you win and which ones your competitors own.</p>
-  <div class="lp-cta"><button class="primary" data-lp="free">Start free, no card needed</button><a class="secondary" href="#lp-pricing" style="text-decoration:none">See plans and pricing</a></div>
-  <p class="lp-fine">Free plan: 300 credits a month, 1 location. Upgrade any time. All prices in USD.</p></div>
+  <div class="lp-cta"><button class="primary" data-lp="start">Choose a plan</button><button class="secondary" data-lp="explore">Explore with sample data</button></div>
+  <p class="lp-fine" id="lp-from">Plans billed monthly or annually. All prices in USD.</p></div>
   <div class="lp-card" aria-label="Sample ranking heatmap"><span class="eyebrow">Sample scan</span><h3 style="margin-top:6px">“dentist near me” · 7 × 7 grid</h3>
    <div class="lp-map">${cells}</div>
    <div class="lp-cap"><span>Fictional business, sample data</span><span>Average rank ${avg} · Top 3 at ${top3}% of points</span></div>
@@ -72,18 +72,18 @@
    <p class="lp-fine" style="margin-top:12px">Fictional business, sample data.</p></div></div></div></section>
  <section class="lp-sec" id="lp-ai"><div class="lp-wrap"><div class="lp-grid2"><div class="lp-card"><span class="eyebrow">Beyond the map pack</span><h3 style="margin-top:6px">Track AI search too</h3><p>People now ask AI for local recommendations. Gridlocal scans Google AI Mode and AI Overviews on the same grid, so you can see whether you are being recommended there, not just listed. ChatGPT and Gemini checks are coming soon.</p></div>
   <div class="lp-card"><span class="eyebrow">Credits, not surprises</span><h3 style="margin-top:6px">See the cost before every scan</h3><p>Each plan includes monthly credits. The cost of a scan is shown before you run it, and you can buy extra credit packs any time without changing plan. Bought credits never expire.</p></div></div></div></section>
- <section class="lp-sec alt" id="lp-pricing"><div class="lp-wrap"><span class="eyebrow">Pricing</span><h2>Pick a plan to get started</h2><p class="lp-sub">Start free, or choose a paid plan now and pay securely with Stripe right after you create your account. All prices in US dollars (USD).</p>
+ <section class="lp-sec alt" id="lp-pricing"><div class="lp-wrap"><span class="eyebrow">Pricing</span><h2>Pick a plan to get started</h2><p class="lp-sub">Choose a plan, create your account, then pay securely with Stripe. All prices in US dollars (USD).</p>
   <div class="lp-toggle" role="group" aria-label="Billing period"><button data-int="monthly" class="on">Monthly</button><button data-int="annual">Annual · save 20%</button></div>
   <div class="lp-plans" id="lp-plans"><p class="muted">Loading plans…</p></div>
   <p class="lp-fine" style="margin-top:14px" id="lp-rates"></p></div></section>
  <section class="lp-sec" id="lp-faq"><div class="lp-wrap lp-faq" style="max-width:820px"><span class="eyebrow">Questions</span><h2>Good to know</h2>
   <details><summary>What is a credit?</summary><p id="lp-credit-faq">Credits pay for scan points. Each grid point you scan uses credits, and the exact cost is shown before you run a scan.</p></details>
-  <details><summary>Do I need a card to start?</summary><p>No. The Free plan needs only an email address or a Google account. If you pick a paid plan, you pay securely with Stripe right after creating your account.</p></details>
+  <details><summary>Is there a free plan?</summary><p>No, every plan is paid, and you pay securely with Stripe right after creating your account. You can look around first with the sample scan on this page or the sample-data explorer, no card needed.</p></details>
   <details><summary>Can I change or cancel my plan?</summary><p>Yes. Upgrade, switch between monthly and annual billing, or manage your subscription from the billing portal at any time.</p></details>
-  <details><summary>Is the scan data real?</summary><p id="lp-real-faq">The Free plan uses clearly labeled sample scans so you can explore the product.</p></details>
+  <details><summary>Is the scan data real?</summary><p id="lp-real-faq">The sample explorer uses clearly labeled sample scans.</p></details>
   <details><summary>Which platforms can I scan?</summary><p>Google Maps, Apple Maps, Google AI Mode and Google AI Overviews. ChatGPT and Gemini are coming soon.</p></details>
   <details><summary>How is annual billing priced?</summary><p>Annual plans cost 20% less than paying monthly. Credits are still added every month.</p></details></div></section>
- <section class="lp-wrap"><div class="lp-final"><h2>Know where you stand in every neighborhood</h2><p>Create a free workspace in under a minute.</p><div class="lp-cta" style="justify-content:center"><button class="primary" style="background:var(--orange)" data-lp="free">Start free</button><button class="secondary" data-lp="signin">Sign in</button></div></div></section>
+ <section class="lp-wrap"><div class="lp-final"><h2>Know where you stand in every neighborhood</h2><p>Pick a plan and your workspace is ready in a minute.</p><div class="lp-cta" style="justify-content:center"><button class="primary" style="background:var(--orange)" data-lp="start">Choose a plan</button><button class="secondary" data-lp="signin">Sign in</button></div></div></section>
  <footer class="lp-foot"><div class="lp-wrap">© Gridlocal</div></footer>`;
  document.body.prepend(root);
  root.addEventListener('submit', e => { if (e.target.id === 'lp-try-form') { e.preventDefault(); renderTry(); } });
@@ -93,16 +93,16 @@
  function plansHtml() {
   if (!cfg) return '<p class="muted">Plans are unavailable right now. Please refresh.</p>';
   const rate = (cfg.credit_rates && cfg.credit_rates.google_maps) || 2, scan = 49 * rate, ids = Object.keys(cfg.plans);
-  const free = cfg.free, annual = interval === 'annual';
+  const annual = interval === 'annual';
   const card = (id, p, pop) => {
    const price = annual ? p.annual_monthly : p.price;
    return `<div class="lp-card lp-plan${pop ? ' pop' : ''}">${pop ? '<span class="lp-tag">MOST POPULAR</span>' : ''}<h3>${E(p.name)}</h3>
     <div class="price">${price ? money(price) : '$0'}<small> USD / month</small></div>
-    <p class="lp-fine">${price ? (annual ? `Billed ${money(p.annual_price)} a year` : `or ${money(p.annual_monthly)}/mo billed yearly`) : 'No card needed'}</p>
-    <ul class="lp-list"><li>${p.credits.toLocaleString()} scan credits every month</li><li>About ${Math.floor(p.credits / scan).toLocaleString()} full 7 × 7 map scans</li><li>${p.locations} business location${p.locations > 1 ? 's' : ''}</li><li>Heatmaps, insights, history, CSV export</li>${id === 'free' ? '<li>Sample scans to explore the product</li>' : (cfg.real_scans ? '<li>Real ranking data on every scan</li>' : '') + '<li>Buy extra credit packs any time</li>'}</ul>
-    <button class="${pop || id === 'free' ? 'primary' : 'secondary'} full" data-pick="${id}">${id === 'free' ? 'Start free' : 'Choose ' + E(p.name)}</button></div>`;
+    <p class="lp-fine">${annual ? `Billed ${money(p.annual_price)} a year` : `or ${money(p.annual_monthly)}/mo billed yearly`}</p>
+    <ul class="lp-list"><li>${p.credits.toLocaleString()} scan credits every month</li><li>About ${Math.floor(p.credits / scan).toLocaleString()} full 7 × 7 map scans</li><li>${p.locations} business location${p.locations > 1 ? 's' : ''}</li><li>Heatmaps, insights, history, CSV export</li>${cfg.real_scans ? '<li>Real ranking data on every scan</li>' : ''}<li>Buy extra credit packs any time</li></ul>
+    <button class="${pop ? 'primary' : 'secondary'} full" data-pick="${id}">Choose ${E(p.name)}</button></div>`;
   };
-  return card('free', free, false) + ids.map(id => card(id, cfg.plans[id], id === 'growth')).join('');
+  return ids.map(id => card(id, cfg.plans[id], id === 'growth')).join('');
  }
  function render() {
   const el = $('lp-plans'); if (el) el.innerHTML = plansHtml();
@@ -110,8 +110,9 @@
   if (cfg) {
    const r = cfg.credit_rates || {};
    renderTry();
+   const lo = Math.min(...Object.values(cfg.plans).map(p => p.annual_monthly)); $('lp-from').textContent = `Plans from ${money(lo)} a month when billed annually. All prices in USD.`;
    $('lp-rates').textContent = `Map scans use ${r.google_maps || 2} credits per point, AI scans ${r.ai_mode || 4}. A 7 × 7 map scan has 49 points.`;
-   $('lp-real-faq').textContent = cfg.real_scans ? 'Paid plans run real ranking checks at every grid point. The Free plan uses clearly labeled sample scans so you can explore the product first.' : 'Right now every scan uses clearly labeled sample data while real-data scanning for customers is being switched on. Plans and credits work the same way.';
+   $('lp-real-faq').textContent = cfg.real_scans ? 'Yes. Every plan runs real ranking checks at every grid point. The sample explorer uses clearly labeled sample scans.' : 'Right now every scan uses clearly labeled sample data while real-data scanning for customers is being switched on. Plans and credits work the same way.';
    $('lp-credit-faq').textContent = `Credits pay for scan points. A Google Maps or Apple Maps point uses ${r.google_maps || 2} credits and a Google AI point uses ${r.ai_mode || 4}. A 7 × 7 map scan is 49 points, so ${49 * (r.google_maps || 2)} credits, and the exact cost is shown before you run it. Plan credits renew every month.`;
    $('lp-platforms').innerHTML = Object.values(cfg.platforms || {}).map(p => `<span class="lp-chip">${E(p.name)}${p.live ? '' : '<small>COMING SOON</small>'}</span>`).join('');
   }
@@ -128,7 +129,11 @@
   if (c && cfg && cfg.plans[c.plan]) {
    const p = cfg.plans[c.plan], yr = c.interval === 'annual';
    el.innerHTML = `<span><strong>${E(p.name)} plan</strong> · ${yr ? money(p.annual_price) + ' a year' : money(p.price) + ' a month'}. You will pay securely with Stripe after creating your account.</span><button type="button" data-lp="plans">Change</button>`;
-  } else el.innerHTML = `<span><strong>Free plan</strong> · ${cfg ? cfg.free.credits : 300} credits a month, 1 location, no card needed.</span><button type="button" data-lp="plans">See plans</button>`;
+  } else if (cfg) {
+   el.innerHTML = `<span><strong>Choose your plan</strong><br><select id="chip-plan" style="margin-top:6px"><option value="">Choose a plan…</option>${Object.entries(cfg.plans).map(([id, p]) => `<option value="${id}">${E(p.name)} · ${money(p.price)} a month</option>`).join('')}</select><select id="chip-int" style="margin-top:6px"><option value="monthly">Billed monthly</option><option value="annual">Billed annually · save 20%</option></select></span>`;
+   const sel = $('chip-plan'), it = $('chip-int'), save = () => { if (sel.value) sessionStorage.setItem(KEY, JSON.stringify({ plan: sel.value, interval: it.value })); else sessionStorage.removeItem(KEY); };
+   sel.onchange = save; it.onchange = save;
+  }
  }
  function showForm(register) {
   landing = false; root.hidden = true; $('auth').hidden = false; window.scrollTo(0, 0);
@@ -142,7 +147,7 @@
   else window.scrollTo(0, 0);
  }
  function pick(plan) {
-  if (plan === 'free') sessionStorage.removeItem(KEY); else sessionStorage.setItem(KEY, JSON.stringify({ plan, interval }));
+  sessionStorage.setItem(KEY, JSON.stringify({ plan, interval }));
   showForm(true);
  }
  root.addEventListener('click', e => {
@@ -152,7 +157,7 @@
   const a = b.dataset.lp;
   if (a === 'signin') showForm(false);
   else if (a === 'start') { document.getElementById('lp-pricing').scrollIntoView({ behavior: 'smooth' }); }
-  else if (a === 'free') pick('free');
+  else if (a === 'explore') { b.disabled = true; baseApi.call(window, 'demo', {}).then(() => enter()).catch(err => toast(err.message)).finally(() => { b.disabled = false; }); }
  });
  // "Change" in the sign-up form goes back to the pricing section; the brand link goes back to the homepage.
  document.addEventListener('click', e => {
@@ -163,8 +168,9 @@
 
  // Show the homepage whenever the app would show the sign-in screen.
  new MutationObserver(() => { if (!$('auth').hidden && landing) { $('auth').hidden = true; root.hidden = false; } }).observe($('auth'), { attributes: true, attributeFilter: ['hidden'] });
- // After logout the homepage returns.
- $('logout').addEventListener('click', () => { landing = true; });
+ // Whenever the app falls back to the sign-in screen (logout, expired session), the homepage returns.
+ const baseShowAuth = window.showAuth;
+ window.showAuth = function () { landing = true; return baseShowAuth.apply(this, arguments); };
 
  // Carry the chosen plan through sign-up (email or Google), then go straight to Stripe Checkout.
  const baseApi = window.api;

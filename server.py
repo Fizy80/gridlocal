@@ -55,10 +55,13 @@ CREDIT_SCALE = 2
 PLANS = {'starter': {'name': 'Starter', 'credits': 6000 * CREDIT_SCALE, 'locations': 3, 'price': 19.99},
          'growth': {'name': 'Growth', 'credits': 12000 * CREDIT_SCALE, 'locations': 15, 'price': 39.99},
          'agency': {'name': 'Agency', 'credits': 25000 * CREDIT_SCALE, 'locations': 100, 'price': 79.99}}
-# Every new account starts on Free until it picks and pays for a plan (nothing is pre-assigned). Kept out of PLANS so it never appears as a paid plan card.
-FREE = {'name': 'Free', 'credits': 150 * CREDIT_SCALE, 'locations': 1, 'price': 0.0, 'annual_price': 0.0, 'annual_monthly': 0.0, 'annual_saving': 0.0}
+# There is no free plan. A new account has plan 'none' (no credits, no locations) until it pays for a plan; only the
+# "Explore with sample data" accounts use 'demo'. Both are kept out of PLANS so they never appear as plan cards.
+_ZERO = {'price': 0.0, 'annual_price': 0.0, 'annual_monthly': 0.0, 'annual_saving': 0.0}
+NO_PLAN = {'name': 'No plan', 'credits': 0, 'locations': 0, **_ZERO}
+SAMPLE_PLAN = {'name': 'Sample explorer', 'credits': 150 * CREDIT_SCALE, 'locations': 1, **_ZERO}
 def plan_def(plan_id):
-    return PLANS.get(plan_id) or FREE
+    return PLANS.get(plan_id) or (SAMPLE_PLAN if plan_id == 'demo' else NO_PLAN)
 ANNUAL_DISCOUNT_PCT = 20   # annual billing: 12 months for 80% of the monthly price. Credits are still granted monthly, never as a lump sum.
 for _p in PLANS.values():
     _p['annual_price'] = round(_p['price'] * 12 * (1 - ANNUAL_DISCOUNT_PCT / 100), 2)
@@ -133,6 +136,12 @@ _SCHEMA_LOCK = threading.Lock()
 
 MIGRATION_KEY = 'migration:credit-scale-2'
 
+def migrate_free_plan(c):
+    """The Free plan was removed: its sample-explorer accounts become 'demo', every other Free account becomes 'none' (must pick a plan). Idempotent."""
+    c.execute("UPDATE accounts SET plan='demo' WHERE plan='free' AND email LIKE ?", ('demo-%@example.test',))
+    c.execute("UPDATE accounts SET plan='none' WHERE plan='free'")
+    c.commit()
+
 def migrate_credit_scale(c):
     """One-time, idempotent: re-express every stored credit amount at CREDIT_SCALE x so nobody loses value.
     Dollars (spent, by_month, costs, caps) are untouched. Guarded by a marker row so it can never run twice."""
@@ -187,6 +196,7 @@ def ensure_schema():
             c.execute("UPDATE scans SET status='interrupted' WHERE status='running' AND created<?", (cutoff,))
             c.commit()
             migrate_credit_scale(c)
+            migrate_free_plan(c)
         except BaseException:
             c.rollback()
             raise
@@ -250,6 +260,7 @@ def initialize():
         c.execute("UPDATE scans SET status='interrupted' WHERE status='running'")
         c.commit()
         migrate_credit_scale(c)
+        migrate_free_plan(c)
 
 GOOGLE_ISSUERS = ('accounts.google.com', 'https://accounts.google.com')
 
@@ -817,7 +828,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond({'key': os.environ.get('GOOGLE_MAPS_API_KEY', ''), 'map_id': os.environ.get('GOOGLE_MAP_ID', 'DEMO_MAP_ID')})
         if path == '/api/auth-config':
             return self.respond({'google_client_id': os.environ.get('GOOGLE_CLIENT_ID', ''),
-                                 'plans': PLANS, 'free': FREE, 'credit_rates': CREDITS_PER_POINT, 'real_scans': customer_live_open(),
+                                 'plans': PLANS, 'credit_rates': CREDITS_PER_POINT, 'real_scans': customer_live_open(),
                                  'platforms': {k: {'name': v['name'], 'live': v['live']} for k, v in PLATFORMS.items()}})
         if path == '/verify':
             token = (parse_qs(urlparse(self.path).query).get('token') or [''])[0]
@@ -857,7 +868,7 @@ class Handler(BaseHTTPRequestHandler):
                         item['business_ids'] = [r['business_id'] for r in c.execute('SELECT business_id FROM location_group_members WHERE group_id=?', (group['id'],))]
                         groups.append(item)
                     ready = {k: {**v, 'live': platform_ready(k, account), 'coming_soon': not v['live']} for k, v in PLATFORMS.items()}
-                    return self.respond({'account': {'name': account['name'], 'email': account['email'], 'plan': account['plan'], 'admin': is_admin(account['email'])}, 'businesses': businesses, 'scans': scans, 'campaigns': campaigns, 'groups': groups, 'used': used, 'plans': PLANS, 'free': FREE, 'email': {'enabled': emailer.enabled(), 'verified': verification.is_verified(c, aid), 'address': account['email']}, 'pending_plan': pending_plan(c, aid) if account['plan'] not in PLANS else None, 'credit_rates': CREDITS_PER_POINT, 'credit_scale': CREDIT_SCALE, 'billing': billing_of(c, aid), 'stripe': {'enabled': stripe_billing.enabled(), 'test': stripe_billing.test_mode(), 'customer': bool(stripe_billing._customer_of(c, aid)) if stripe_billing.enabled() else False}, 'city_run_credits': CITY_RUN_CREDITS, 'credit': credit_status(c, account, used), 'credit_packs': CREDIT_PACKS, **({'spend': month_spend(c, aid), 'margin': safe_margin(c)} if admin else {}), 'platforms': ready, 'live_ready': any(v['live'] for v in ready.values()), 'mode': 'live' if any(v['live'] for v in ready.values()) else 'setup'})
+                    return self.respond({'account': {'name': account['name'], 'email': account['email'], 'plan': account['plan'], 'admin': is_admin(account['email'])}, 'businesses': businesses, 'scans': scans, 'campaigns': campaigns, 'groups': groups, 'used': used, 'plans': PLANS, 'plan_info': plan_def(account['plan']), 'email': {'enabled': emailer.enabled(), 'verified': verification.is_verified(c, aid), 'address': account['email']}, 'pending_plan': pending_plan(c, aid) if account['plan'] not in PLANS else None, 'credit_rates': CREDITS_PER_POINT, 'credit_scale': CREDIT_SCALE, 'billing': billing_of(c, aid), 'stripe': {'enabled': stripe_billing.enabled(), 'test': stripe_billing.test_mode(), 'customer': bool(stripe_billing._customer_of(c, aid)) if stripe_billing.enabled() else False}, 'city_run_credits': CITY_RUN_CREDITS, 'credit': credit_status(c, account, used), 'credit_packs': CREDIT_PACKS, **({'spend': month_spend(c, aid), 'margin': safe_margin(c)} if admin else {}), 'platforms': ready, 'live_ready': any(v['live'] for v in ready.values()), 'mode': 'live' if any(v['live'] for v in ready.values()) else 'setup'})
                 if path == '/api/analytics':
                     return self.respond(analytics(c, aid))
                 if path.startswith('/api/scans/'):
@@ -966,7 +977,9 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 aid = secrets.token_hex(16)
                 name = text_field(data, 'name', 2, 80)
-                c.execute('INSERT INTO accounts(id,email,password,name,plan) VALUES (?,?,?,?,?)', (aid, email, password_hash(password), name, 'free'))
+                if path == '/api/register' and data.get('plan') not in PLANS:
+                    raise ValueError('Choose a plan to continue.')
+                c.execute('INSERT INTO accounts(id,email,password,name,plan) VALUES (?,?,?,?,?)', (aid, email, password_hash(password), name, 'demo' if path == '/api/demo' else 'none'))
                 if path == '/api/demo':
                     self.seed_workspace(c, aid)   # only the sample explorer gets a sample business; real sign-ups add their own
                 chosen = remember_chosen_plan(c, aid, data) if path == '/api/register' else None
@@ -994,7 +1007,7 @@ class Handler(BaseHTTPRequestHandler):
                 name = str(claims.get('name') or email.split('@')[0]).strip()[:80]
                 if len(name) < 2:
                     name = 'My workspace'
-                c.execute('INSERT INTO accounts(id,email,password,name,plan) VALUES (?,?,?,?,?)', (aid, email, 'google:' + secrets.token_hex(32), name, 'free'))
+                c.execute('INSERT INTO accounts(id,email,password,name,plan) VALUES (?,?,?,?,?)', (aid, email, 'google:' + secrets.token_hex(32), name, 'none'))
             chosen = remember_chosen_plan(c, aid, data) if (not a or a['plan'] not in PLANS) else None
             if not a:
                 extras.attribute_signup(self, c, aid, email, data.get('ref') if path != '/api/google' else '')
