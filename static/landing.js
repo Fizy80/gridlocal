@@ -1,0 +1,160 @@
+// Public homepage: shown to anyone who is not signed in. It shows what Gridlocal does, then plans and pricing;
+// picking a plan opens the sign-up form with that plan remembered, and Stripe checkout follows sign-up.
+(() => {
+ const $ = id => document.getElementById(id);
+ const E = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+ const money = n => '$' + Number(n).toFixed(2);
+ const KEY = 'gl_plan';
+ const chosen = () => { try { return JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (_) { return null; } };
+ let cfg = null, interval = 'monthly', landing = true;
+
+ // A fictional sample scan: rank at each point of a 7 x 7 grid, strongest near the business at the centre.
+ const GRID = [
+  [9, 6, 4, 3, 4, 6, 11], [6, 4, 3, 2, 3, 4, 7], [5, 3, 2, 1, 2, 3, 5], [4, 2, 1, 1, 1, 2, 4],
+  [5, 3, 2, 1, 2, 3, 6], [8, 5, 3, 2, 3, 5, 9], [15, 9, 6, 4, 6, 10, 22]];
+ const cls = r => r <= 3 ? 'lp-g' : r <= 7 ? 'lp-l' : r <= 10 ? 'lp-y' : r <= 20 ? 'lp-o' : 'lp-r';
+ const cells = GRID.flatMap((row, y) => row.map((r, x) => `<i class="${cls(r)}${x === 3 && y === 3 ? ' me' : ''}">${r > 20 ? '20+' : r}</i>`)).join('');
+ const all = GRID.flat(), avg = (all.reduce((a, b) => a + b, 0) / all.length).toFixed(1), top3 = Math.round(100 * all.filter(r => r <= 3).length / all.length);
+
+ const root = document.createElement('div');
+ root.id = 'landing'; root.hidden = true;
+ root.innerHTML = `
+ <header class="lp-nav"><div class="lp-wrap"><a class="brand" href="/"><span class="logo">◉</span><span>gridlocal<span class="brand-dot">.</span></span></a>
+  <nav><a href="#lp-how">How it works</a><a href="#lp-features">Features</a><a href="#lp-pricing">Pricing</a><a href="#lp-faq">FAQ</a></nav>
+  <div class="lp-actions"><button class="secondary" data-lp="signin">Sign in</button><button class="primary" data-lp="start">Get started</button></div></div></header>
+ <section class="lp-hero"><div class="lp-wrap"><div>
+  <span class="eyebrow">Local rank tracking, street by street</span>
+  <h1>See where customers find you. <em>Block by block.</em></h1>
+  <p class="lead">Gridlocal scans your Google Maps, Apple Maps and Google AI rankings from a grid of points around your business, so you can see exactly which neighborhoods you win and which ones your competitors own.</p>
+  <div class="lp-cta"><button class="primary" data-lp="free">Start free, no card needed</button><a class="secondary" href="#lp-pricing" style="text-decoration:none">See plans and pricing</a></div>
+  <p class="lp-fine">Free plan: 300 credits a month, 1 location. Upgrade any time. All prices in USD.</p></div>
+  <div class="lp-card" aria-label="Sample ranking heatmap"><span class="eyebrow">Sample scan</span><h3 style="margin-top:6px">“dentist near me” · 7 × 7 grid</h3>
+   <div class="lp-map">${cells}</div>
+   <div class="lp-cap"><span>Fictional business, sample data</span><span>Average rank ${avg} · Top 3 at ${top3}% of points</span></div>
+   <div class="lp-legend"><span style="--c:#3fcf8e">1–3</span><span style="--c:#a8d94a">4–7</span><span style="--c:#f6cf4d">8–10</span><span style="--c:#ff9a4d">11–20</span><span style="--c:#ef6a5e">21+ / not found</span></div></div></div></section>
+ <section class="lp-strip"><div class="lp-wrap"><div class="lp-chips" id="lp-platforms"></div></div></section>
+ <section class="lp-sec" id="lp-how"><div class="lp-wrap"><span class="eyebrow">How it works</span><h2>From a business name to a ranking map in minutes</h2>
+  <div class="lp-grid3" style="margin-top:22px">
+   <div class="lp-card lp-step"><b>1</b><h3>Add your business</h3><p>Search for it the way you would on Google Maps. We fill in the address and link the listing for you.</p></div>
+   <div class="lp-card lp-step"><b>2</b><h3>Run a grid scan</h3><p>Pick a keyword, a grid from 3 × 3 to 11 × 11 and a radius. We check your ranking at every point, on the platform you choose.</p></div>
+   <div class="lp-card lp-step"><b>3</b><h3>Find the gaps</h3><p>Read the heatmap, open any point to see who outranks you there, and track your progress scan after scan.</p></div></div></div></section>
+ <section class="lp-sec alt" id="lp-features"><div class="lp-wrap"><div class="lp-grid2"><div><span class="eyebrow">What you get</span><h2>Reports you can act on</h2>
+  <p class="lp-sub">Every scan becomes a heatmap and a report. This is a sample, so you know what to expect before you sign up.</p>
+  <ul class="lp-list"><li>Color-coded ranking heatmap on a real map</li><li>Point insights: click any point to see the businesses ranking around you</li><li>Average rank, top-3 coverage and points found for every scan</li><li>Scan history with trends, plus top competitors across scans</li><li>Campaigns: many locations and keywords in one run</li><li>CSV export of any scan</li><li>Saved scan spots, address search and drag-to-move scan center</li></ul></div>
+  <div class="lp-card"><span class="eyebrow">Sample report</span><h3 style="margin-top:6px">Juniper Dental · dentist near me</h3>
+   <div class="lp-stats"><div><span>Average rank</span><strong>${avg}</strong></div><div><span>Top 3 coverage</span><strong>${top3}%</strong></div><div><span>Points found</span><strong>49 / 49</strong></div><div><span>Coverage</span><strong>3.6 km</strong></div></div>
+   <div class="lp-bars"><div><span>Rank 1–3</span><i class="lp-g" style="width:${top3}%"></i>${top3}%</div><div><span>Rank 4–7</span><i class="lp-l" style="width:${Math.round(100 * all.filter(r => r > 3 && r <= 7).length / 49)}%"></i></div><div><span>Rank 8–10</span><i class="lp-y" style="width:${Math.round(100 * all.filter(r => r > 7 && r <= 10).length / 49)}%"></i></div><div><span>Rank 11+</span><i class="lp-o" style="width:${Math.round(100 * all.filter(r => r > 10).length / 49)}%"></i></div></div>
+   <p class="lp-fine" style="margin-top:12px">Fictional business, sample data.</p></div></div></div></section>
+ <section class="lp-sec" id="lp-ai"><div class="lp-wrap"><div class="lp-grid2"><div class="lp-card"><span class="eyebrow">Beyond the map pack</span><h3 style="margin-top:6px">Track AI search too</h3><p>People now ask AI for local recommendations. Gridlocal scans Google AI Mode and AI Overviews on the same grid, so you can see whether you are being recommended there, not just listed. ChatGPT and Gemini checks are coming soon.</p></div>
+  <div class="lp-card"><span class="eyebrow">Credits, not surprises</span><h3 style="margin-top:6px">See the cost before every scan</h3><p>Each plan includes monthly credits. The cost of a scan is shown before you run it, and you can buy extra credit packs any time without changing plan. Bought credits never expire.</p></div></div></div></section>
+ <section class="lp-sec alt" id="lp-pricing"><div class="lp-wrap"><span class="eyebrow">Pricing</span><h2>Pick a plan to get started</h2><p class="lp-sub">Start free, or choose a paid plan now and pay securely with Stripe right after you create your account. All prices in US dollars (USD).</p>
+  <div class="lp-toggle" role="group" aria-label="Billing period"><button data-int="monthly" class="on">Monthly</button><button data-int="annual">Annual · save 20%</button></div>
+  <div class="lp-plans" id="lp-plans"><p class="muted">Loading plans…</p></div>
+  <p class="lp-fine" style="margin-top:14px" id="lp-rates"></p></div></section>
+ <section class="lp-sec" id="lp-faq"><div class="lp-wrap lp-faq" style="max-width:820px"><span class="eyebrow">Questions</span><h2>Good to know</h2>
+  <details><summary>What is a credit?</summary><p id="lp-credit-faq">Credits pay for scan points. Each grid point you scan uses credits, and the exact cost is shown before you run a scan.</p></details>
+  <details><summary>Do I need a card to start?</summary><p>No. The Free plan needs only an email address or a Google account. If you pick a paid plan, you pay securely with Stripe right after creating your account.</p></details>
+  <details><summary>Can I change or cancel my plan?</summary><p>Yes. Upgrade, switch between monthly and annual billing, or manage your subscription from the billing portal at any time.</p></details>
+  <details><summary>Which platforms can I scan?</summary><p>Google Maps, Apple Maps, Google AI Mode and Google AI Overviews. ChatGPT and Gemini are coming soon.</p></details>
+  <details><summary>How is annual billing priced?</summary><p>Annual plans cost 20% less than paying monthly. Credits are still added every month.</p></details></div></section>
+ <section class="lp-wrap"><div class="lp-final"><h2>Know where you stand in every neighborhood</h2><p>Create a free workspace in under a minute.</p><div class="lp-cta" style="justify-content:center"><button class="primary" style="background:var(--orange)" data-lp="free">Start free</button><button class="secondary" data-lp="signin">Sign in</button></div></div></section>
+ <footer class="lp-foot"><div class="lp-wrap">© Gridlocal</div></footer>`;
+ document.body.prepend(root);
+
+ function plansHtml() {
+  if (!cfg) return '<p class="muted">Plans are unavailable right now. Please refresh.</p>';
+  const rate = (cfg.credit_rates && cfg.credit_rates.google_maps) || 2, scan = 49 * rate, ids = Object.keys(cfg.plans);
+  const free = cfg.free, annual = interval === 'annual';
+  const card = (id, p, pop) => {
+   const price = annual ? p.annual_monthly : p.price;
+   return `<div class="lp-card lp-plan${pop ? ' pop' : ''}">${pop ? '<span class="lp-tag">MOST POPULAR</span>' : ''}<h3>${E(p.name)}</h3>
+    <div class="price">${price ? money(price) : '$0'}<small> USD / month</small></div>
+    <p class="lp-fine">${price ? (annual ? `Billed ${money(p.annual_price)} a year` : `or ${money(p.annual_monthly)}/mo billed yearly`) : 'No card needed'}</p>
+    <ul class="lp-list"><li>${p.credits.toLocaleString()} scan credits every month</li><li>About ${Math.floor(p.credits / scan).toLocaleString()} full 7 × 7 map scans</li><li>${p.locations} business location${p.locations > 1 ? 's' : ''}</li><li>Heatmaps, insights, history, CSV export</li>${id === 'free' ? '' : '<li>Buy extra credit packs any time</li>'}</ul>
+    <button class="${pop || id === 'free' ? 'primary' : 'secondary'} full" data-pick="${id}">${id === 'free' ? 'Start free' : 'Choose ' + E(p.name)}</button></div>`;
+  };
+  return card('free', free, false) + ids.map(id => card(id, cfg.plans[id], id === 'growth')).join('');
+ }
+ function render() {
+  const el = $('lp-plans'); if (el) el.innerHTML = plansHtml();
+  root.querySelectorAll('.lp-toggle button').forEach(b => b.classList.toggle('on', b.dataset.int === interval));
+  if (cfg) {
+   const r = cfg.credit_rates || {};
+   $('lp-rates').textContent = `Map scans use ${r.google_maps || 2} credits per point, AI scans ${r.ai_mode || 4}. A 7 × 7 map scan has 49 points.`;
+   $('lp-credit-faq').textContent = `Credits pay for scan points. A Google Maps or Apple Maps point uses ${r.google_maps || 2} credits and a Google AI point uses ${r.ai_mode || 4}. A 7 × 7 map scan is 49 points, so ${49 * (r.google_maps || 2)} credits, and the exact cost is shown before you run it. Plan credits renew every month.`;
+   $('lp-platforms').innerHTML = Object.values(cfg.platforms || {}).map(p => `<span class="lp-chip">${E(p.name)}${p.live ? '' : '<small>COMING SOON</small>'}</span>`).join('');
+  }
+ }
+
+ // ---- moving between the homepage and the sign-in / sign-up form ----
+ function chip() {
+  let el = $('plan-chip');
+  const form = $('auth-form'); if (!form) return;
+  if (!el) { el = document.createElement('div'); el.id = 'plan-chip'; el.className = 'plan-chip'; form.before(el); }
+  const c = chosen(), registering = !$('name-label').hidden;
+  if (!registering) { el.hidden = true; return; }
+  el.hidden = false;
+  if (c && cfg && cfg.plans[c.plan]) {
+   const p = cfg.plans[c.plan], yr = c.interval === 'annual';
+   el.innerHTML = `<span><strong>${E(p.name)} plan</strong> · ${yr ? money(p.annual_price) + ' a year' : money(p.price) + ' a month'}. You will pay securely with Stripe after creating your account.</span><button type="button" data-lp="plans">Change</button>`;
+  } else el.innerHTML = `<span><strong>Free plan</strong> · ${cfg ? cfg.free.credits : 300} credits a month, 1 location, no card needed.</span><button type="button" data-lp="plans">See plans</button>`;
+ }
+ function showForm(register) {
+  landing = false; root.hidden = true; $('auth').hidden = false; window.scrollTo(0, 0);
+  const registering = !$('name-label').hidden;
+  if (register !== registering) $('auth-toggle').click();
+  chip();
+ }
+ function showLanding(hash) {
+  landing = true; $('auth').hidden = true; root.hidden = false;
+  if (hash) setTimeout(() => { const t = document.querySelector(hash); if (t) t.scrollIntoView({ behavior: 'smooth' }); }, 30);
+  else window.scrollTo(0, 0);
+ }
+ function pick(plan) {
+  if (plan === 'free') sessionStorage.removeItem(KEY); else sessionStorage.setItem(KEY, JSON.stringify({ plan, interval }));
+  showForm(true);
+ }
+ root.addEventListener('click', e => {
+  const b = e.target.closest('[data-lp],[data-pick],[data-int]'); if (!b) return;
+  if (b.dataset.int) { interval = b.dataset.int; render(); return; }
+  if (b.dataset.pick) return pick(b.dataset.pick);
+  const a = b.dataset.lp;
+  if (a === 'signin') showForm(false);
+  else if (a === 'start') { document.getElementById('lp-pricing').scrollIntoView({ behavior: 'smooth' }); }
+  else if (a === 'free') pick('free');
+ });
+ // "Change" in the sign-up form goes back to the pricing section; the brand link goes back to the homepage.
+ document.addEventListener('click', e => {
+  const b = e.target.closest('#auth [data-lp="plans"]'); if (b) { showLanding('#lp-pricing'); return; }
+  const brand = e.target.closest('#auth .brand'); if (brand && !$('shell').hidden === false) { e.preventDefault(); showLanding(); }
+ });
+ $('auth-toggle').addEventListener('click', () => setTimeout(chip, 0));
+
+ // Show the homepage whenever the app would show the sign-in screen.
+ new MutationObserver(() => { if (!$('auth').hidden && landing) { $('auth').hidden = true; root.hidden = false; } }).observe($('auth'), { attributes: true, attributeFilter: ['hidden'] });
+ // After logout the homepage returns.
+ $('logout').addEventListener('click', () => { landing = true; });
+
+ // Carry the chosen plan through sign-up (email or Google), then go straight to Stripe Checkout.
+ const baseApi = window.api;
+ window.api = async function (path, body) {
+  const c = chosen();
+  if ((path === 'register' || path === 'google') && body && c && !body.plan) body = { ...body, plan: c.plan, interval: c.interval };
+  const result = await baseApi.call(this, path, body);
+  if ((path === 'register' || path === 'google') && result && result.chosen) {
+   sessionStorage.removeItem(KEY);
+   try {
+    const r = await baseApi.call(this, 'checkout', { kind: 'plan', plan: result.chosen.plan, interval: result.chosen.interval });
+    if (r && r.url) location.href = r.url;
+   } catch (_) { setTimeout(() => toast('Your account is ready on the Free plan. Pick a plan any time from the Plans page.'), 1500); }
+  } else if (path === 'register' || path === 'google') sessionStorage.removeItem(KEY);
+  return result;
+ };
+
+ fetch('/api/auth-config').then(r => r.json()).then(j => { cfg = j; render(); chip(); }).catch(() => render());
+ render();
+ // Start state: if the sign-in screen is already showing, swap it for the homepage.
+ if (!$('auth').hidden) { $('auth').hidden = true; root.hidden = false; }
+ // Direct links: /?signin opens the form.
+ if (/[?&]signin\b/.test(location.search)) setTimeout(() => showForm(false), 400);
+})();

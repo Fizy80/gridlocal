@@ -6,7 +6,7 @@ function campaignInputs(){
  return {name:$('campaign-form').elements.name.value.trim(),business_ids:ids,keywords,size:Number($('campaign-size').value),radius:Number($('campaign-radius').value),mode:$('campaign-mode').value};
 }
 function campaignCost(){const d=campaignInputs(),need=d.business_ids.length*d.keywords.length*d.size*d.size*rateFor('google_maps');let note='';
- if(state&&state.account){if(state.account.admin)note=' · unlimited on your plan';else{const left=Math.max(0,state.plans[state.account.plan].credits-state.used);note=need>left?` · not enough credits (${left.toLocaleString()} left this month)`:` · ${left.toLocaleString()} credits left this month`;}}
+ if(state&&state.account){if(state.account.admin)note=' · unlimited on your plan';else{const left=Math.max(0,state.credit.left);note=need>left?` · not enough credits (${left.toLocaleString()} left this month)`:` · ${left.toLocaleString()} credits left this month`;}}
  $('campaign-cost').textContent=`${d.business_ids.length} locations × ${d.keywords.length} keywords × ${d.size*d.size} points × ${rateFor('google_maps')} credits = ${need.toLocaleString()} credits (${d.mode==='live'?'paid lookups':'sample'})${note}`;}
 async function driveCampaign(id){
  const token=campaignDriver={id};

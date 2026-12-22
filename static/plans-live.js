@@ -11,7 +11,7 @@
  const fmt = (label, v) => label === 'Monthly credits' ? `${v} scan credits / month` : label === 'Tracked locations' ? `Up to ${v} business locations` : label === 'Map scan points' ? `Map scans: up to ${v}` : label === 'AI scan points' ? `AI scans: up to ${v}` : label + (v === 'Yes' ? '' : ': ' + v);
  async function apply() {
   const host = document.getElementById('plans');
-  if (!host || busy || !host.children.length) return;
+  if (typeof state === 'undefined' || !state || !state.account || !host || busy || !host.children.length) return;
   if (!matrix) { try { matrix = await api('plan-matrix'); } catch (_) { return; } }
   busy = true;
   let bar = document.getElementById('billing-toggle');

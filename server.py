@@ -53,6 +53,10 @@ CREDIT_SCALE = 2
 PLANS = {'starter': {'name': 'Starter', 'credits': 6000 * CREDIT_SCALE, 'locations': 3, 'price': 19.99},
          'growth': {'name': 'Growth', 'credits': 12000 * CREDIT_SCALE, 'locations': 15, 'price': 39.99},
          'agency': {'name': 'Agency', 'credits': 25000 * CREDIT_SCALE, 'locations': 100, 'price': 79.99}}
+# Every new account starts on Free until it picks and pays for a plan (nothing is pre-assigned). Kept out of PLANS so it never appears as a paid plan card.
+FREE = {'name': 'Free', 'credits': 150 * CREDIT_SCALE, 'locations': 1, 'price': 0.0, 'annual_price': 0.0, 'annual_monthly': 0.0, 'annual_saving': 0.0}
+def plan_def(plan_id):
+    return PLANS.get(plan_id) or FREE
 ANNUAL_DISCOUNT_PCT = 20   # annual billing: 12 months for 80% of the monthly price. Credits are still granted monthly, never as a lump sum.
 for _p in PLANS.values():
     _p['annual_price'] = round(_p['price'] * 12 * (1 - ANNUAL_DISCOUNT_PCT / 100), 2)
@@ -459,10 +463,28 @@ def billing_of(c, aid):
         b = {}
     return {'interval': 'annual' if b.get('interval') == 'annual' else 'monthly', 'since': b.get('since')}
 
+def pending_plan(c, aid):
+    """The plan a new customer chose on the homepage but has not paid for yet."""
+    row = c.execute('SELECT results FROM serp_cache WHERE key=?', ('signupplan:' + aid,)).fetchone()
+    try:
+        p = json.loads(row['results']) if row else None
+    except Exception:
+        p = None
+    return p if p and p.get('plan') in PLANS else None
+
+def remember_chosen_plan(c, aid, data):
+    """Store the plan picked before signing up. Nothing is assigned: the plan only changes after payment."""
+    plan = data.get('plan')
+    if plan not in PLANS:
+        return None
+    chosen = {'plan': plan, 'interval': 'annual' if data.get('interval') == 'annual' else 'monthly'}
+    c.execute('INSERT INTO serp_cache(key,created,results) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET created=excluded.created, results=excluded.results', ('signupplan:' + aid, time.time(), json.dumps(chosen)))
+    return chosen
+
 def credit_status(c, account, used):
     """Plan credits reset every month. Bought credits roll over and are only used once that month's plan credits run out,
     so what they have used is the overflow of each month since the first purchase."""
-    aid, plan = account['id'], PLANS[account['plan']]['credits']
+    aid, plan = account['id'], plan_def(account['plan'])['credits']
     ledger = credit_ledger(c, aid)
     bought, since = int(ledger.get('bought', 0)), ledger.get('since')
     consumed = 0
@@ -783,7 +805,9 @@ class Handler(BaseHTTPRequestHandler):
             # Maps JavaScript browser keys are public; restrict them by HTTP referrer.
             return self.respond({'key': os.environ.get('GOOGLE_MAPS_API_KEY', ''), 'map_id': os.environ.get('GOOGLE_MAP_ID', 'DEMO_MAP_ID')})
         if path == '/api/auth-config':
-            return self.respond({'google_client_id': os.environ.get('GOOGLE_CLIENT_ID', '')})
+            return self.respond({'google_client_id': os.environ.get('GOOGLE_CLIENT_ID', ''),
+                                 'plans': PLANS, 'free': FREE, 'credit_rates': CREDITS_PER_POINT,
+                                 'platforms': {k: {'name': v['name'], 'live': v['live']} for k, v in PLATFORMS.items()}})
         if path.startswith('/r/'):
             with connect() as c:
                 if extras.referral_redirect(self, c, path):
@@ -812,7 +836,7 @@ class Handler(BaseHTTPRequestHandler):
                         item['business_ids'] = [r['business_id'] for r in c.execute('SELECT business_id FROM location_group_members WHERE group_id=?', (group['id'],))]
                         groups.append(item)
                     ready = {k: {**v, 'live': platform_ready(k, account['email']), 'coming_soon': not v['live']} for k, v in PLATFORMS.items()}
-                    return self.respond({'account': {'name': account['name'], 'email': account['email'], 'plan': account['plan'], 'admin': is_admin(account['email'])}, 'businesses': businesses, 'scans': scans, 'campaigns': campaigns, 'groups': groups, 'used': used, 'plans': PLANS, 'credit_rates': CREDITS_PER_POINT, 'credit_scale': CREDIT_SCALE, 'billing': billing_of(c, aid), 'stripe': {'enabled': stripe_billing.enabled(), 'test': stripe_billing.test_mode(), 'customer': bool(stripe_billing._customer_of(c, aid)) if stripe_billing.enabled() else False}, 'city_run_credits': CITY_RUN_CREDITS, 'credit': credit_status(c, account, used), 'credit_packs': CREDIT_PACKS, **({'spend': month_spend(c, aid), 'margin': safe_margin(c)} if admin else {}), 'platforms': ready, 'live_ready': any(v['live'] for v in ready.values()), 'mode': 'live' if any(v['live'] for v in ready.values()) else 'setup'})
+                    return self.respond({'account': {'name': account['name'], 'email': account['email'], 'plan': account['plan'], 'admin': is_admin(account['email'])}, 'businesses': businesses, 'scans': scans, 'campaigns': campaigns, 'groups': groups, 'used': used, 'plans': PLANS, 'free': FREE, 'pending_plan': pending_plan(c, aid) if account['plan'] not in PLANS else None, 'credit_rates': CREDITS_PER_POINT, 'credit_scale': CREDIT_SCALE, 'billing': billing_of(c, aid), 'stripe': {'enabled': stripe_billing.enabled(), 'test': stripe_billing.test_mode(), 'customer': bool(stripe_billing._customer_of(c, aid)) if stripe_billing.enabled() else False}, 'city_run_credits': CITY_RUN_CREDITS, 'credit': credit_status(c, account, used), 'credit_packs': CREDIT_PACKS, **({'spend': month_spend(c, aid), 'margin': safe_margin(c)} if admin else {}), 'platforms': ready, 'live_ready': any(v['live'] for v in ready.values()), 'mode': 'live' if any(v['live'] for v in ready.values()) else 'setup'})
                 if path == '/api/analytics':
                     return self.respond(analytics(c, aid))
                 if path.startswith('/api/scans/'):
@@ -921,12 +945,14 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 aid = secrets.token_hex(16)
                 name = text_field(data, 'name', 2, 80)
-                c.execute('INSERT INTO accounts(id,email,password,name) VALUES (?,?,?,?)', (aid, email, password_hash(password), name))
-                self.seed_workspace(c, aid)
+                c.execute('INSERT INTO accounts(id,email,password,name,plan) VALUES (?,?,?,?,?)', (aid, email, password_hash(password), name, 'free'))
+                if path == '/api/demo':
+                    self.seed_workspace(c, aid)   # only the sample explorer gets a sample business; real sign-ups add their own
+                chosen = remember_chosen_plan(c, aid, data) if path == '/api/register' else None
                 extras.attribute_signup(self, c, aid, email, data.get('ref') if path != '/api/google' else '')
             cookie = self.session(c, aid)
             c.commit()
-            return self.respond({'ok': True}, cookie=cookie)
+            return self.respond({'ok': True, 'chosen': chosen if path == '/api/register' else None}, cookie=cookie)
         if path == '/api/google':
             claims = data['claims']
             email = claims['email'].strip().lower()
@@ -944,12 +970,13 @@ class Handler(BaseHTTPRequestHandler):
                 name = str(claims.get('name') or email.split('@')[0]).strip()[:80]
                 if len(name) < 2:
                     name = 'My workspace'
-                c.execute('INSERT INTO accounts(id,email,password,name) VALUES (?,?,?,?)', (aid, email, 'google:' + secrets.token_hex(32), name))
-                self.seed_workspace(c, aid)
+                c.execute('INSERT INTO accounts(id,email,password,name,plan) VALUES (?,?,?,?,?)', (aid, email, 'google:' + secrets.token_hex(32), name, 'free'))
+            chosen = remember_chosen_plan(c, aid, data) if (not a or a['plan'] not in PLANS) else None
+            if not a:
                 extras.attribute_signup(self, c, aid, email, data.get('ref') if path != '/api/google' else '')
             cookie = self.session(c, aid)
             c.commit()
-            return self.respond({'ok': True}, cookie=cookie)
+            return self.respond({'ok': True, 'chosen': chosen}, cookie=cookie)
         a = self.account(c)
         if not a:
             return self.respond({'error': 'Please sign in.'}, 401)
@@ -960,7 +987,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond({'ok': True}, cookie='session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
         if path == '/api/businesses':
             count = c.execute('SELECT COUNT(*) FROM businesses WHERE account_id=?', (aid,)).fetchone()[0]
-            if count >= PLANS[a['plan']]['locations'] and not is_admin(a['email']):
+            if count >= plan_def(a['plan'])['locations'] and not is_admin(a['email']):
                 return self.respond({'error': 'This demo plan has reached its location limit.'}, 403)
             name, address = text_field(data, 'name'), text_field(data, 'address')
             lat, lng = float(data.get('lat', '')), float(data.get('lng', ''))
@@ -1173,13 +1200,13 @@ class Handler(BaseHTTPRequestHandler):
         bid = secrets.token_hex(16)
         c.execute('INSERT INTO businesses VALUES (?,?,?,?,?,?,?)', (bid, aid, 'Juniper Dental (sample)', 'West Village, New York · fictional business', 40.7353, -74.0038, ''))
         b = c.execute('SELECT * FROM businesses WHERE id=?', (bid,)).fetchone()
-        self.save_scan(c, aid, b, 'dentist near me', 7, 0.6)
+        self.save_scan(c, aid, b, 'dentist near me', 7, 0.6, free=True)
 
-    def save_scan(self, c, aid, b, keyword, size, spacing, center=None, campaign_id=None, platform='google_maps'):
+    def save_scan(self, c, aid, b, keyword, size, spacing, center=None, campaign_id=None, platform='google_maps', free=False):
         sid = secrets.token_hex(16)
         center=center or (b['lat'],b['lng'])
         results = demo_results(b, keyword, size, spacing, center, platform)
-        credits = scan_units(platform, size)
+        credits = 0 if free else scan_units(platform, size)   # the sample scan every demo workspace starts with costs nothing
         created = dt.datetime.now(dt.timezone.utc).isoformat()
         c.execute('INSERT INTO scans(id,account_id,business_id,created,keyword,size,spacing,credits,mode,results,center_lat,center_lng,campaign_id,platform) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (sid, aid, b['id'], created, keyword, size, spacing, credits, 'demo', json.dumps(results), *center, campaign_id, platform))
         return sid

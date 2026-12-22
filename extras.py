@@ -81,7 +81,7 @@ def admin_customers(handler, c):
         led = ledgers.get(acct['id'], {})
         st = stats.get(acct['id'])
         ms = month_stats.get(acct['id'])
-        plan = srv.PLANS.get(acct['plan'], {})
+        plan = srv.plan_def(acct['plan'])
         auto = led.get('auto') or {}
         is_admin = bool(srv.is_admin(acct['email']))
         bill = billing.get(acct['id'], {})
@@ -289,7 +289,7 @@ def check_scan_allowed(handler, c, account, platform, points):
     status = platform_status(handler, c).get(platform) or {}
     if status.get('down'):
         return '%s is temporarily unavailable. New scans are paused and no credits were charged.' % srv.PLATFORMS[platform]['name']
-    plan = srv.PLANS.get(account['plan'], {})
+    plan = srv.plan_def(account['plan'])
     rate = srv.CREDITS_PER_POINT.get(platform, 1)
     # Floor price: is the cheapest plan credit still above provider cost + margin on this platform?
     if st['enforce_floor']:
@@ -501,7 +501,7 @@ def usage_limit(handler, c, account):
     if srv.is_admin(account['email']):
         return {'applies': False}
     st = get_settings(c)
-    plan = srv.PLANS.get(account['plan'], {})
+    plan = srv.plan_def(account['plan'])
     try:
         r = c.execute('SELECT results FROM serp_cache WHERE key=?', ('credits:' + account['id'],)).fetchone()
         led = json.loads(r['results']) if r else {}
