@@ -34,5 +34,24 @@
    el.addEventListener('click', e => { if (e.target.closest('[data-ob="add"]')) { const b = $('add-business'); if (b) b.click(); } });
   }
  }
- setInterval(() => { try { banner(); firstRun(); } catch (_) {} }, 1000);
+
+ // Email confirmation (only when email sending is configured): real scans stay locked until the link is clicked.
+ function verifyBar() {
+  const host = document.querySelector('#shell .content'); if (!host) return;
+  let el = $('gl-verify');
+  const s = typeof state === 'undefined' ? null : state;
+  const show = s && s.account && !s.account.admin && s.email && s.email.enabled && !s.email.verified;
+  if (!show) { if (el) el.remove(); return; }
+  if (!el) {
+   el = document.createElement('div'); el.id = 'gl-verify'; el.className = 'gl-banner'; host.prepend(el);
+   el.innerHTML = `<span>Confirm your email address (<strong>${E(s.email.address)}</strong>) to unlock real scans. We sent you a link.</span><button type="button" data-ob="resend">Resend email</button>`;
+   el.addEventListener('click', async e => {
+    if (!e.target.closest('[data-ob="resend"]')) return;
+    try { const r = await api('resend-verification', {}); toast(r.message); } catch (err) { toast(err.message); }
+   });
+  }
+ }
+ if (/[?&]verified=1/.test(location.search)) { history.replaceState(null, '', location.pathname); setTimeout(() => toast('Email confirmed. Thank you!'), 1500); }
+ if (/[?&]verified=0/.test(location.search)) { history.replaceState(null, '', location.pathname); setTimeout(() => toast('That confirmation link is invalid or has expired. Sign in and use Resend email.'), 1500); }
+ setInterval(() => { try { banner(); firstRun(); verifyBar(); } catch (_) {} }, 1000);
 })();

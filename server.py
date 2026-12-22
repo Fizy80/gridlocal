@@ -20,6 +20,8 @@ import provider
 import searchapi
 import extras
 import stripe_billing
+import emailer
+import verification
 
 
 class _ModuleProxy:
@@ -32,7 +34,7 @@ class _ModuleProxy:
 
 
 extras.SERVER = _ModuleProxy()
-from urllib.parse import urlparse, quote
+from urllib.parse import urlparse, quote, parse_qs
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent
@@ -98,17 +100,26 @@ MAX_CENTER_KM = 60  # a live scan centered farther than this from its business i
 def owner_emails():
     return {e.strip().lower() for e in os.environ.get('GRIDLOCAL_LIVE_EMAILS', '').split(',') if e.strip()}
 
-def live_allowed(email):
-    """Paid lookups only for accounts the owner lists, so public demo accounts can never spend provider credit."""
+def customer_live_open():
+    """Real scans for paying customers open only when Stripe is on and in live mode (or GRIDLOCAL_TEST_LIVE=1 is set on purpose),
+    so nobody can unlock paid lookups with a test card or a demo plan switch."""
+    return stripe_billing.enabled() and (not stripe_billing.test_mode() or os.environ.get('GRIDLOCAL_TEST_LIVE') == '1')
+
+def live_allowed(who):
+    """Paid lookups: always for the owner accounts; for customers only on a paid plan once customer_live_open().
+    Pass an account row for the customer rule, or an email string for the owner-only rule."""
+    email = who if isinstance(who, str) else who['email']
     allowed = owner_emails()
-    return email.lower() in allowed if allowed else not os.environ.get('VERCEL')
+    if email.lower() in allowed if allowed else not os.environ.get('VERCEL'):
+        return True
+    return not isinstance(who, str) and who['plan'] in PLANS and customer_live_open()
 
 def is_admin(email):
     """Listed owner accounts have no monthly credit or location limit. Provider-side limits still apply."""
     return email.lower() in owner_emails()
 
-def platform_ready(platform, email):
-    if not PLATFORMS[platform]['live'] or not live_allowed(email):
+def platform_ready(platform, who):
+    if not PLATFORMS[platform]['live'] or not live_allowed(who):
         return False
     if platform in ('google_maps', 'ai_mode'):
         return provider.configured() or searchapi.configured()   # DataForSEO first; SearchApi only until its keys are added
@@ -806,8 +817,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond({'key': os.environ.get('GOOGLE_MAPS_API_KEY', ''), 'map_id': os.environ.get('GOOGLE_MAP_ID', 'DEMO_MAP_ID')})
         if path == '/api/auth-config':
             return self.respond({'google_client_id': os.environ.get('GOOGLE_CLIENT_ID', ''),
-                                 'plans': PLANS, 'free': FREE, 'credit_rates': CREDITS_PER_POINT,
+                                 'plans': PLANS, 'free': FREE, 'credit_rates': CREDITS_PER_POINT, 'real_scans': customer_live_open(),
                                  'platforms': {k: {'name': v['name'], 'live': v['live']} for k, v in PLATFORMS.items()}})
+        if path == '/verify':
+            token = (parse_qs(urlparse(self.path).query).get('token') or [''])[0]
+            with connect() as c:
+                ok = verification.confirm(c, token)
+                c.commit()
+            self.send_response(302)
+            self.send_header('Location', '/?verified=' + ('1' if ok else '0'))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            return
         if path.startswith('/r/'):
             with connect() as c:
                 if extras.referral_redirect(self, c, path):
@@ -835,8 +856,8 @@ class Handler(BaseHTTPRequestHandler):
                         item = dict(group)
                         item['business_ids'] = [r['business_id'] for r in c.execute('SELECT business_id FROM location_group_members WHERE group_id=?', (group['id'],))]
                         groups.append(item)
-                    ready = {k: {**v, 'live': platform_ready(k, account['email']), 'coming_soon': not v['live']} for k, v in PLATFORMS.items()}
-                    return self.respond({'account': {'name': account['name'], 'email': account['email'], 'plan': account['plan'], 'admin': is_admin(account['email'])}, 'businesses': businesses, 'scans': scans, 'campaigns': campaigns, 'groups': groups, 'used': used, 'plans': PLANS, 'free': FREE, 'pending_plan': pending_plan(c, aid) if account['plan'] not in PLANS else None, 'credit_rates': CREDITS_PER_POINT, 'credit_scale': CREDIT_SCALE, 'billing': billing_of(c, aid), 'stripe': {'enabled': stripe_billing.enabled(), 'test': stripe_billing.test_mode(), 'customer': bool(stripe_billing._customer_of(c, aid)) if stripe_billing.enabled() else False}, 'city_run_credits': CITY_RUN_CREDITS, 'credit': credit_status(c, account, used), 'credit_packs': CREDIT_PACKS, **({'spend': month_spend(c, aid), 'margin': safe_margin(c)} if admin else {}), 'platforms': ready, 'live_ready': any(v['live'] for v in ready.values()), 'mode': 'live' if any(v['live'] for v in ready.values()) else 'setup'})
+                    ready = {k: {**v, 'live': platform_ready(k, account), 'coming_soon': not v['live']} for k, v in PLATFORMS.items()}
+                    return self.respond({'account': {'name': account['name'], 'email': account['email'], 'plan': account['plan'], 'admin': is_admin(account['email'])}, 'businesses': businesses, 'scans': scans, 'campaigns': campaigns, 'groups': groups, 'used': used, 'plans': PLANS, 'free': FREE, 'email': {'enabled': emailer.enabled(), 'verified': verification.is_verified(c, aid), 'address': account['email']}, 'pending_plan': pending_plan(c, aid) if account['plan'] not in PLANS else None, 'credit_rates': CREDITS_PER_POINT, 'credit_scale': CREDIT_SCALE, 'billing': billing_of(c, aid), 'stripe': {'enabled': stripe_billing.enabled(), 'test': stripe_billing.test_mode(), 'customer': bool(stripe_billing._customer_of(c, aid)) if stripe_billing.enabled() else False}, 'city_run_credits': CITY_RUN_CREDITS, 'credit': credit_status(c, account, used), 'credit_packs': CREDIT_PACKS, **({'spend': month_spend(c, aid), 'margin': safe_margin(c)} if admin else {}), 'platforms': ready, 'live_ready': any(v['live'] for v in ready.values()), 'mode': 'live' if any(v['live'] for v in ready.values()) else 'setup'})
                 if path == '/api/analytics':
                     return self.respond(analytics(c, aid))
                 if path.startswith('/api/scans/'):
@@ -919,7 +940,7 @@ class Handler(BaseHTTPRequestHandler):
             b = c.execute('SELECT * FROM businesses WHERE id=? AND account_id=?', (data.get('business_id'), a['id'])).fetchone() if a else None
         if not a:
             return self.respond({'error': 'Please sign in.'}, 401)
-        if not live_allowed(a['email']) or not provider.configured():
+        if not live_allowed(a) or not provider.configured():
             return self.respond({'available': False, 'volumes': {}})
         if not b:
             return self.respond({'error': 'Business not found.'}, 404)
@@ -949,9 +970,12 @@ class Handler(BaseHTTPRequestHandler):
                 if path == '/api/demo':
                     self.seed_workspace(c, aid)   # only the sample explorer gets a sample business; real sign-ups add their own
                 chosen = remember_chosen_plan(c, aid, data) if path == '/api/register' else None
+                pending_mail = verification.begin(c, aid, email) if path == '/api/register' else None
                 extras.attribute_signup(self, c, aid, email, data.get('ref') if path != '/api/google' else '')
             cookie = self.session(c, aid)
             c.commit()
+            if path == '/api/register':
+                verification.deliver(pending_mail)
             return self.respond({'ok': True, 'chosen': chosen if path == '/api/register' else None}, cookie=cookie)
         if path == '/api/google':
             claims = data['claims']
@@ -981,6 +1005,15 @@ class Handler(BaseHTTPRequestHandler):
         if not a:
             return self.respond({'error': 'Please sign in.'}, 401)
         aid = a['id']
+        if path == '/api/resend-verification':
+            if verification.is_verified(c, aid) or not emailer.enabled():
+                return self.respond({'ok': True, 'message': 'Your email is already confirmed.'})
+            if not verification.can_resend(c, aid):
+                return self.respond({'error': 'Too many emails sent. Try again in an hour.'}, 429)
+            pending_mail = verification.begin(c, aid, a['email'])
+            c.commit()
+            verification.deliver(pending_mail)
+            return self.respond({'ok': True, 'message': 'Confirmation email sent to ' + a['email'] + '.'})
         if path == '/api/logout':
             c.execute('DELETE FROM sessions WHERE token=?', (hashlib.sha256(self.token().encode()).hexdigest(),))
             c.commit()
@@ -1045,9 +1078,12 @@ class Handler(BaseHTTPRequestHandler):
             if mode == 'live' and not PLATFORMS[platform]['live']:
                 return self.respond({'error': f'Live {PLATFORMS[platform]["name"]} scans are not connected yet. Choose sample data. No scan was run.'}, 503)
             if mode == 'live':
-                if not live_allowed(a['email']):
-                    return self.respond({'error': 'Live scans are not enabled for this account. Sample data only. No scan was run.'}, 403)
-                if not platform_ready(platform, a['email']):
+                if not live_allowed(a):
+                    return self.respond({'error': 'Real scans open with a paid plan. Choose sample data, or pick a plan. No scan was run.'}, 403)
+                gate = verification.gate(c, a, is_admin(a['email']))
+                if gate:
+                    return self.respond({'error': gate}, 403)
+                if not platform_ready(platform, a):
                     return self.respond({'error': f'Live {PLATFORMS[platform]["name"]} scans need provider keys first. No scan was run.'}, 503)
                 if platform == 'google_maps' and not b['place_id']:
                     raise ValueError('A Google listing ID is required to match the exact business.')
@@ -1087,7 +1123,9 @@ class Handler(BaseHTTPRequestHandler):
             size, spacing, _, _ = scan_config(data,businesses[0])
             mode=data.get('mode','demo')
             if mode not in ('demo','live'): raise ValueError('Unknown scan mode.')
-            if mode=='live' and (not live_allowed(a['email']) or not platform_ready('google_maps', a['email']) or any(not b['place_id'] for b in businesses)):
+            if mode=='live' and verification.gate(c, a, is_admin(a['email'])):
+                return self.respond({'error': verification.gate(c, a, is_admin(a['email']))}, 403)
+            if mode=='live' and (not live_allowed(a) or not platform_ready('google_maps', a) or any(not b['place_id'] for b in businesses)):
                 return self.respond({'error':'Live campaigns need Google Maps lookups connected and a Google listing for every business.'},503)
             count=len(ids)*len(words)*size*size
             month=dt.datetime.now(dt.timezone.utc).strftime('%Y-%m')

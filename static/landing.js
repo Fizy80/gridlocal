@@ -16,6 +16,27 @@
  const cells = GRID.flatMap((row, y) => row.map((r, x) => `<i class="${cls(r)}${x === 3 && y === 3 ? ' me' : ''}">${r > 20 ? '20+' : r}</i>`)).join('');
  const all = GRID.flat(), avg = (all.reduce((a, b) => a + b, 0) / all.length).toFixed(1), top3 = Math.round(100 * all.filter(r => r <= 3).length / all.length);
 
+ // Sample generator for the "try it" demo: deterministic from the typed text, strongest near the centre. Runs in the browser, costs nothing.
+ const seedOf = str => { let h = 2166136261; for (const ch of str.toLowerCase()) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+ const rng = seed => () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+ function sampleScan(name, kw, n) {
+  const r = rng(seedOf(name + '|' + kw)), mid = (n - 1) / 2, strength = 0.8 + r() * 0.7, grid = [];
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+   const d = Math.hypot(x - mid, y - mid) / mid;   // 0 at the centre, about 1.4 in the corners
+   grid.push(Math.max(1, Math.round(1 + d * d * 8 / strength + (r() - 0.5) * 3.2)));
+  }
+  return grid;
+ }
+ function renderTry() {
+  const name = ($('lp-try-name').value || 'Your business').trim().slice(0, 60), kw = ($('lp-try-kw').value || 'near me').trim().slice(0, 60), n = Number($('lp-try-size').value) || 7;
+  const g = sampleScan(name, kw, n), top = Math.round(100 * g.filter(v => v <= 3).length / g.length), a = (g.reduce((p, q) => p + q, 0) / g.length).toFixed(1);
+  const rate = (cfg && cfg.credit_rates && cfg.credit_rates.google_maps) || 2;
+  $('lp-try-out').innerHTML = `<span class="eyebrow">Sample scan</span><h3 style="margin-top:6px">${E(name)} · “${E(kw)}”</h3>
+   <div class="lp-map" style="grid-template-columns:repeat(${n},1fr);gap:${n > 7 ? 5 : 8}px">${g.map((v, i) => `<i class="${cls(v)}${i === (g.length - 1) / 2 ? ' me' : ''}" style="${n > 7 ? 'font-size:10px' : ''}">${v > 20 ? '20+' : v}</i>`).join('')}</div>
+   <div class="lp-cap"><span>Average rank ${a} · Top 3 at ${top}% of points</span><span>${g.length} points · ${g.length * rate} credits</span></div>
+   <p class="lp-fine" style="margin:10px 0 12px">Sample data made up from what you typed. Create a free account to scan your real business.</p>
+   <button class="primary" data-lp="free" type="button">Start free, scan my business</button>`;
+ }
  const root = document.createElement('div');
  root.id = 'landing'; root.hidden = true;
  root.innerHTML = `
@@ -33,7 +54,11 @@
    <div class="lp-cap"><span>Fictional business, sample data</span><span>Average rank ${avg} · Top 3 at ${top3}% of points</span></div>
    <div class="lp-legend"><span style="--c:#3fcf8e">1–3</span><span style="--c:#a8d94a">4–7</span><span style="--c:#f6cf4d">8–10</span><span style="--c:#ff9a4d">11–20</span><span style="--c:#ef6a5e">21+ / not found</span></div></div></div></section>
  <section class="lp-strip"><div class="lp-wrap"><div class="lp-chips" id="lp-platforms"></div></div></section>
- <section class="lp-sec" id="lp-how"><div class="lp-wrap"><span class="eyebrow">How it works</span><h2>From a business name to a ranking map in minutes</h2>
+ <section class="lp-sec" id="lp-try"><div class="lp-wrap"><div class="lp-grid2"><div><span class="eyebrow">Try it now</span><h2>See a sample scan for your business</h2>
+  <p class="lp-sub">Type your business and a search your customers use. This shows what a Gridlocal scan looks like. It is a sample, not your real ranking.</p>
+  <form id="lp-try-form" class="lp-tryform"><label>Business name<input id="lp-try-name" maxlength="60" value="Maple Street Plumbing" autocomplete="off"></label><label>Search keyword<input id="lp-try-kw" maxlength="60" value="plumber near me" autocomplete="off"></label><label>Grid size<select id="lp-try-size"><option value="5">5 × 5</option><option value="7" selected>7 × 7</option><option value="9">9 × 9</option></select></label><button class="primary" type="submit">Show sample scan ↗</button></form></div>
+  <div class="lp-card" id="lp-try-out" aria-live="polite"></div></div></div></section>
+ <section class="lp-sec alt" id="lp-how"><div class="lp-wrap"><span class="eyebrow">How it works</span><h2>From a business name to a ranking map in minutes</h2>
   <div class="lp-grid3" style="margin-top:22px">
    <div class="lp-card lp-step"><b>1</b><h3>Add your business</h3><p>Search for it the way you would on Google Maps. We fill in the address and link the listing for you.</p></div>
    <div class="lp-card lp-step"><b>2</b><h3>Run a grid scan</h3><p>Pick a keyword, a grid from 3 × 3 to 11 × 11 and a radius. We check your ranking at every point, on the platform you choose.</p></div>
@@ -55,11 +80,15 @@
   <details><summary>What is a credit?</summary><p id="lp-credit-faq">Credits pay for scan points. Each grid point you scan uses credits, and the exact cost is shown before you run a scan.</p></details>
   <details><summary>Do I need a card to start?</summary><p>No. The Free plan needs only an email address or a Google account. If you pick a paid plan, you pay securely with Stripe right after creating your account.</p></details>
   <details><summary>Can I change or cancel my plan?</summary><p>Yes. Upgrade, switch between monthly and annual billing, or manage your subscription from the billing portal at any time.</p></details>
+  <details><summary>Is the scan data real?</summary><p id="lp-real-faq">The Free plan uses clearly labeled sample scans so you can explore the product.</p></details>
   <details><summary>Which platforms can I scan?</summary><p>Google Maps, Apple Maps, Google AI Mode and Google AI Overviews. ChatGPT and Gemini are coming soon.</p></details>
   <details><summary>How is annual billing priced?</summary><p>Annual plans cost 20% less than paying monthly. Credits are still added every month.</p></details></div></section>
  <section class="lp-wrap"><div class="lp-final"><h2>Know where you stand in every neighborhood</h2><p>Create a free workspace in under a minute.</p><div class="lp-cta" style="justify-content:center"><button class="primary" style="background:var(--orange)" data-lp="free">Start free</button><button class="secondary" data-lp="signin">Sign in</button></div></div></section>
  <footer class="lp-foot"><div class="lp-wrap">© Gridlocal</div></footer>`;
  document.body.prepend(root);
+ root.addEventListener('submit', e => { if (e.target.id === 'lp-try-form') { e.preventDefault(); renderTry(); } });
+ root.addEventListener('change', e => { if (e.target.id === 'lp-try-size') renderTry(); });
+ renderTry();
 
  function plansHtml() {
   if (!cfg) return '<p class="muted">Plans are unavailable right now. Please refresh.</p>';
@@ -70,7 +99,7 @@
    return `<div class="lp-card lp-plan${pop ? ' pop' : ''}">${pop ? '<span class="lp-tag">MOST POPULAR</span>' : ''}<h3>${E(p.name)}</h3>
     <div class="price">${price ? money(price) : '$0'}<small> USD / month</small></div>
     <p class="lp-fine">${price ? (annual ? `Billed ${money(p.annual_price)} a year` : `or ${money(p.annual_monthly)}/mo billed yearly`) : 'No card needed'}</p>
-    <ul class="lp-list"><li>${p.credits.toLocaleString()} scan credits every month</li><li>About ${Math.floor(p.credits / scan).toLocaleString()} full 7 × 7 map scans</li><li>${p.locations} business location${p.locations > 1 ? 's' : ''}</li><li>Heatmaps, insights, history, CSV export</li>${id === 'free' ? '' : '<li>Buy extra credit packs any time</li>'}</ul>
+    <ul class="lp-list"><li>${p.credits.toLocaleString()} scan credits every month</li><li>About ${Math.floor(p.credits / scan).toLocaleString()} full 7 × 7 map scans</li><li>${p.locations} business location${p.locations > 1 ? 's' : ''}</li><li>Heatmaps, insights, history, CSV export</li>${id === 'free' ? '<li>Sample scans to explore the product</li>' : (cfg.real_scans ? '<li>Real ranking data on every scan</li>' : '') + '<li>Buy extra credit packs any time</li>'}</ul>
     <button class="${pop || id === 'free' ? 'primary' : 'secondary'} full" data-pick="${id}">${id === 'free' ? 'Start free' : 'Choose ' + E(p.name)}</button></div>`;
   };
   return card('free', free, false) + ids.map(id => card(id, cfg.plans[id], id === 'growth')).join('');
@@ -80,7 +109,9 @@
   root.querySelectorAll('.lp-toggle button').forEach(b => b.classList.toggle('on', b.dataset.int === interval));
   if (cfg) {
    const r = cfg.credit_rates || {};
+   renderTry();
    $('lp-rates').textContent = `Map scans use ${r.google_maps || 2} credits per point, AI scans ${r.ai_mode || 4}. A 7 × 7 map scan has 49 points.`;
+   $('lp-real-faq').textContent = cfg.real_scans ? 'Paid plans run real ranking checks at every grid point. The Free plan uses clearly labeled sample scans so you can explore the product first.' : 'Right now every scan uses clearly labeled sample data while real-data scanning for customers is being switched on. Plans and credits work the same way.';
    $('lp-credit-faq').textContent = `Credits pay for scan points. A Google Maps or Apple Maps point uses ${r.google_maps || 2} credits and a Google AI point uses ${r.ai_mode || 4}. A 7 × 7 map scan is 49 points, so ${49 * (r.google_maps || 2)} credits, and the exact cost is shown before you run it. Plan credits renew every month.`;
    $('lp-platforms').innerHTML = Object.values(cfg.platforms || {}).map(p => `<span class="lp-chip">${E(p.name)}${p.live ? '' : '<small>COMING SOON</small>'}</span>`).join('');
   }
