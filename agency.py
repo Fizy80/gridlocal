@@ -22,6 +22,8 @@ FREQUENCIES = {'daily': 1, 'weekly': 7, 'monthly': 30}
 SPACING_KM = 0.6          # same default as the Map explorer
 CRON_BUDGET = 50          # seconds of work per cron call (Vercel allows 60)
 MAX_LOGO_CHARS = 150_000
+MAX_SCHEDULE_SHARE = 0.7   # active schedules may plan to use at most 70% of the monthly plan credits
+RESERVE_SHARE = 0.1        # a scheduled run never takes the last 10% of the plan's monthly credits
 
 
 def _srv(handler=None):
@@ -88,6 +90,12 @@ def create_schedule(handler, c, account, data):
     frequency = data.get('frequency')
     if frequency not in FREQUENCIES:
         raise ValueError('Choose daily, weekly or monthly.')
+    if not srv.is_admin(account['email']):
+        plan_credits = srv.plan_def(account['plan']).get('credits', 0)
+        per_month = lambda x: srv.scan_units(x['platform'], x['size']) * 30 / FREQUENCIES[x['frequency']]
+        planned = sum(per_month(x) for x in items if x.get('active')) + per_month({'platform': platform, 'size': size, 'frequency': frequency})
+        if planned > plan_credits * MAX_SCHEDULE_SHARE:
+            raise ValueError(f'Your schedules would use about {round(planned):,} credits a month, over the {round(plan_credits * MAX_SCHEDULE_SHARE):,} we allow for scheduled scans on your plan. Pause a schedule, choose a smaller grid or repeat less often.')
     s = {'id': secrets.token_hex(6), 'business_id': b['id'], 'keyword': keyword, 'platform': platform, 'size': size, 'frequency': frequency,
          'active': True, 'paused_reason': None, 'next_run': _today().isoformat(), 'created': dt.datetime.now(dt.timezone.utc).isoformat(),
          'last_run': None, 'last_scan_id': None, 'last_status': 'Waiting for the first run', 'runs': []}
@@ -139,8 +147,9 @@ def run_schedule(c, srv, account, s, budget):
     units = srv.scan_units(platform, size)
     if not srv.is_admin(account['email']):
         left = srv.credit_status(c, account, _month_credits(c, aid))['left']
-        if units > left:
-            s.update({'active': False, 'paused_reason': f'Paused: not enough credits ({left:,} left, a run needs {units:,}). Buy credits, then resume.', 'last_status': 'Paused'})
+        reserve = round(srv.plan_def(account['plan']).get('credits', 0) * RESERVE_SHARE)
+        if units + reserve > left:
+            s.update({'active': False, 'paused_reason': f'Paused to protect your credits ({left:,} left, a run needs {units:,} and we keep {reserve:,} free for manual scans). Buy credits, then resume.', 'last_status': 'Paused'})
             return s['paused_reason']
     lat, lng = b['lat'], b['lng']
     live = bool(srv.live_allowed(account) and srv.platform_ready(platform, account)
@@ -321,7 +330,51 @@ def public_report(handler, c, token):
         'business': {'name': b['name'], 'address': b['address']}, 'keyword': r['keyword'], 'platform': _srv(handler).PLATFORMS.get(r['platform'], {}).get('name', r['platform']),
         'latest': {'created': latest['created'], 'mode': latest['mode'], 'size': latest['size'], **_stats(pts),
                    'points': [{'lat': p.get('lat'), 'lng': p.get('lng'), 'rank': p.get('rank'), 'status': p.get('status'), 'mentioned': bool(p.get('mentioned'))} for p in pts]},
-        'history': history})
+        'history': history,
+        'scans': [{'created': r['created'], 'mode': r['mode'], 'size': r['size'], 'points': [{'row': p.get('row'), 'col': p.get('col'), 'lat': p.get('lat'), 'lng': p.get('lng'), 'rank': p.get('rank')} for p in json.loads(r['results'])]} for r in reversed(rows)]})
+
+
+# ---------------------------------------------------------------- competitor tracking (Stage B)
+
+def competitors(handler, c, account, query):
+    """Per-scan standing of the target and the competitors that appeared, from data scans already stored (no provider cost)."""
+    aid = account['id']
+    q = lambda k: (query.get(k) or [''])[0]
+    b = c.execute('SELECT id, name FROM businesses WHERE id=? AND account_id=?', (q('business_id'), aid)).fetchone()
+    if not b:
+        return handler.respond({'error': 'Location not found.'}, 404)
+    rows = c.execute("SELECT created, results, mode FROM scans WHERE account_id=? AND business_id=? AND keyword=? AND platform=? AND status IN ('complete','partial') ORDER BY created DESC LIMIT 20",
+                     (aid, b['id'], q('keyword'), q('platform') or 'google_maps')).fetchall()
+    rows = list(reversed(rows))
+    per_scan, names = [], {}
+    for r in rows:
+        pts = [p for p in json.loads(r['results']) if p.get('status') not in ('pending', 'error')]
+        stat = {}
+        for p in pts:
+            for comp in p.get('competitors') or []:
+                n = comp.get('name')
+                if not n or comp.get('target'):
+                    continue
+                e = stat.setdefault(n, {'ranks': [], 'top3': 0})
+                if comp.get('rank'):
+                    e['ranks'].append(comp['rank'])
+                    e['top3'] += comp['rank'] <= 3
+        total = len(pts) or 1
+        own = _stats(pts)
+        per_scan.append({'created': r['created'], 'mode': r['mode'], 'you': own,
+                         'comps': {n: {'avg': round(sum(e['ranks']) / len(e['ranks']), 1) if e['ranks'] else None, 'top3': round(100 * e['top3'] / total), 'seen': round(100 * len(e['ranks']) / total)} for n, e in stat.items()}})
+        for n, e in stat.items():
+            names[n] = names.get(n, 0) + len(e['ranks'])
+    top = [n for n, _ in sorted(names.items(), key=lambda kv: -kv[1])[:8]]
+    out = []
+    for n in top:
+        series = [sc['comps'].get(n) for sc in per_scan]
+        last = next((x for x in reversed(series) if x), None)
+        prev = next((x for x in reversed(series[:-1]) if x), None) if len(series) > 1 else None
+        delta = round(last['top3'] - prev['top3']) if last and prev else None
+        out.append({'name': n, 'latest': last, 'top3_change': delta, 'series': [x['top3'] if x else None for x in series]})
+    return handler.respond({'business': b['name'], 'dates': [sc['created'] for sc in per_scan], 'you': {'latest': per_scan[-1]['you'] if per_scan else None, 'series': [sc['you']['top3'] for sc in per_scan]},
+                            'competitors': out, 'sample': any(sc['mode'] != 'live' for sc in per_scan)})
 
 
 # ---------------------------------------------------------------- routing (called from extras.handle_get / handle_post)
@@ -339,6 +392,8 @@ def handle_get(handler, c, account, path):
         handler.respond({'brand': get_brand(c, account['id'])})
     elif path == '/api/agency/reports':
         list_reports(handler, c, account)
+    elif path == '/api/agency/competitors':
+        competitors(handler, c, account, __import__('urllib.parse', fromlist=['x']).parse_qs(__import__('urllib.parse', fromlist=['x']).urlparse(handler.path).query))
     else:
         return None
     return True

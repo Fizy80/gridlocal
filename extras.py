@@ -989,7 +989,7 @@ AGENCY_ONLY = [
     ('Team seats and roles', 'Invite teammates with their own logins and roles.', 'coming_soon'),
     ('White-label reports', 'Your logo and colors on shareable client report links that clients open without signing in, with a Save as PDF button. Emailed reports are coming soon.', 'live'),
     ('Scheduled recurring scans', 'Daily, weekly or monthly scans run for you, with trend lines. Pauses itself if credits run out.', 'live'),
-    ('Competitor tracking', 'See which competitors beat your clients at each grid point.', 'coming_soon'),
+    ('Competitor tracking', 'See which competitors show up around your clients and whether they are gaining or losing ground between scans.', 'live'),
     ('Client read-only portal', 'Give each client a login to see only their own rankings.', 'coming_soon'),
     ('Bulk CSV setup', 'Import many locations and keywords at once.', 'coming_soon'),
     ('Profile audit and review monitoring', 'Google Business Profile checks, review alerts and AI reply drafts.', 'coming_soon'),

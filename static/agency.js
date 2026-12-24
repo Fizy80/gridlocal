@@ -17,7 +17,7 @@
  .ag-btns{display:flex;gap:6px;flex-wrap:wrap}.ag-btns button,.ag-btns a{font-size:12px;padding:4px 9px}
  @media(max-width:640px){.ag-brand{grid-template-columns:1fr}}`;
  document.head.append(css);
- let sched = null, reports = null, loading = false, logo = null;
+ let sched = null, reports = null, loading = false, logo = null, comp = null, compIdx = 0;
  const E = s => esc(String(s ?? ''));
  const day = s => s ? new Date(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—';
 
@@ -32,6 +32,24 @@
    <td class="ag-btns"><button class="secondary" data-run="${s.id}">Run now</button><button class="secondary" data-${s.active ? 'pause' : 'resume'}="${s.id}">${s.active ? 'Pause' : 'Resume'}</button><button class="secondary" data-del="${s.id}">Delete</button></td></tr>`).join('')}</table>`;
  }
 
+
+ const spark = v => { const p = v.map((x, i) => x == null ? null : [i, x]).filter(Boolean); if (p.length < 2) return ''; const w = 90, h = 24, n = v.length - 1 || 1; return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><polyline fill="none" stroke="#ff6a3d" stroke-width="2" points="${p.map(([i, x]) => (i * w / n).toFixed(1) + ',' + (h - 2 - x / 100 * (h - 4)).toFixed(1)).join(' ')}"/></svg>`; };
+ const arrow = d => d == null ? '<small>–</small>' : d > 0 ? `<b style="color:#1b6b2f">▲ ${d}</b>` : d < 0 ? `<b style="color:#b3261e">▼ ${-d}</b>` : '<small>no change</small>';
+ function compHtml() {
+  if (!comp) return reports.combos.length ? '<p class="ag-note">Loading…</p>' : '';
+  if (comp.error) return `<p class="ag-err">${E(comp.error)}</p>`;
+  if (!comp.competitors.length) return '<p class="ag-note">No competitors recorded for this series yet.</p>';
+  const y = comp.you.latest;
+  return `${comp.sample ? '<p class="ag-note">Includes sample data, so names and numbers are illustrative.</p>' : ''}<table class="ag-tbl"><tr><th>Business</th><th>Top-3 coverage now</th><th>Change vs last scan</th><th>Trend</th><th>Avg rank</th></tr>
+   <tr><td><b>${E(comp.business)} (you)</b></td><td>${y && y.top3 != null ? y.top3 + '%' : '–'}</td><td>${arrow(comp.you.series.length > 1 ? comp.you.series.at(-1) - comp.you.series.at(-2) : null)}</td><td>${spark(comp.you.series)}</td><td>${y && y.avg != null ? y.avg : '–'}</td></tr>
+   ${comp.competitors.map(c => `<tr><td>${E(c.name)}</td><td>${c.latest ? c.latest.top3 + '%' : '–'}</td><td>${arrow(c.top3_change)}</td><td>${spark(c.series)}</td><td>${c.latest && c.latest.avg != null ? c.latest.avg : '–'}</td></tr>`).join('')}</table>
+   <p class="ag-note">Top-3 coverage is the share of grid spots where the business ranks in the top three. ${comp.dates.length} scan${comp.dates.length === 1 ? '' : 's'} in this series.</p>`;
+ }
+ async function loadComp() {
+  const x = reports.combos[compIdx]; if (!x) return; comp = null;
+  try { comp = await api(`agency/competitors?business_id=${encodeURIComponent(x.business_id)}&keyword=${encodeURIComponent(x.keyword)}&platform=${encodeURIComponent(x.platform)}`); } catch (e) { comp = { error: e.message }; }
+  const el = document.getElementById('ag-comp'); if (el) el.innerHTML = compHtml();
+ }
  function draw() {
   if (!sched || !reports) { section.innerHTML = '<div class="ag-box">Loading…</div>'; return; }
   const biz = (state.businesses || []);
@@ -60,7 +78,11 @@
    <form id="ag-rform" class="ag-form"><label>Report<select id="ag-rcombo">${reports.combos.map((x, i) => `<option value="${i}">${E(x.business_name)} · ${E(x.keyword)} · ${E(sched.platforms[x.platform] || x.platform)}</option>`).join('') || '<option value="">Run a scan first</option>'}</select></label>
     <button class="primary" type="submit">Create link</button></form><p class="ag-err" id="ag-rerr"></p>
    ${reports.reports.length ? `<table class="ag-tbl"><tr><th>Report</th><th>Created</th><th></th></tr>${reports.reports.map(r => `<tr><td><b>${E(r.business_name)}</b><br>${E(r.keyword)} <small>(${E(sched.platforms[r.platform] || r.platform)})</small></td><td>${day(r.created)}</td>
-    <td class="ag-btns"><button class="secondary" data-copy="${E(r.token)}">Copy link</button><a class="secondary" href="${origin}/report/${E(r.token)}" target="_blank" rel="noopener">Open</a><button class="secondary" data-revoke="${E(r.token)}">Revoke</button></td></tr>`).join('')}</table>` : '<p class="ag-note">No links yet.</p>'}</div>`;
+    <td class="ag-btns"><button class="secondary" data-copy="${E(r.token)}">Copy link</button><a class="secondary" href="${origin}/report/${E(r.token)}" target="_blank" rel="noopener">Open</a><button class="secondary" data-revoke="${E(r.token)}">Revoke</button></td></tr>`).join('')}</table>` : '<p class="ag-note">No links yet.</p>'}</div>
+  <div class="ag-box"><h3>Competitor tracking</h3><p class="ag-sub">Who shows up around you, and whether they are gaining or losing ground between scans. Built from scans you already ran, so it costs no credits.</p>
+   <label style="font-weight:600;font-size:12.5px">Scan series<select id="ag-ccombo" style="margin-left:6px;padding:6px 8px">${reports.combos.map((x, i) => `<option value="${i}"${i === compIdx ? ' selected' : ''}>${E(x.business_name)} · ${E(x.keyword)} · ${E(sched.platforms[x.platform] || x.platform)}</option>`).join('') || '<option value="">Run a scan first</option>'}</select></label>
+   <div id="ag-comp">${compHtml()}</div></div>`;
+  if (!comp && reports.combos.length) loadComp();
  }
 
  async function load() {
@@ -91,6 +113,7 @@
   } catch (x) { const el = document.getElementById(id === 'ag-sform' ? 'ag-err' : id === 'ag-bform' ? 'ag-berr' : 'ag-rerr'); if (el) el.textContent = x.message; }
  });
  section.addEventListener('change', e => {
+  if (e.target.id === 'ag-ccombo') { compIdx = +e.target.value; comp = null; document.getElementById('ag-comp').innerHTML = compHtml(); loadComp(); return; }
   if (e.target.id !== 'ag-blogo') return;
   const f = e.target.files[0]; if (!f) return;
   const err = document.getElementById('ag-berr');
@@ -119,5 +142,5 @@
   if (nav && ok && !have) { const btn = document.createElement('button'); btn.id = 'nav-agency'; btn.dataset.view = 'agency'; btn.innerHTML = '<b class="ico">◫</b><span>Agency</span>'; nav.append(btn); }
   if (have && !ok) have.remove();
  }, 1000);
- new MutationObserver(() => { if (!section.hidden) { sched = reports = null; draw(); load(); } }).observe(section, { attributes: true, attributeFilter: ['hidden'] });
+ new MutationObserver(() => { if (!section.hidden) { sched = reports = comp = null; draw(); load(); } }).observe(section, { attributes: true, attributeFilter: ['hidden'] });
 })();

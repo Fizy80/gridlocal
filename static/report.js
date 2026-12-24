@@ -36,7 +36,30 @@
   ${demo ? '<div class="notice">Sample data: these rankings are illustrative, not real search results.</div>' : ''}
   <div class="card"><div class="stats"><div><small>Average rank</small><b>${L.avg ?? '–'}</b></div><div><small>Top-3 coverage</small><b>${L.top3 == null ? '–' : L.top3 + '%'}</b></div><div><small>Spots where found</small><b>${L.found}/${L.total}</b></div></div></div>
   <div class="card">${map || '<p>No map points available.</p>'}</div>${trend}
-  <p class="noprint" style="text-align:center"><button id="pr">Save as PDF / Print</button></p>
+  ${d.scans.length > 1 ? `<div class="card noprint" id="cmp"><b>Compare two dates</b><div class="cmpsel"><label>From <select id="ca">${d.scans.map((s, i) => `<option value="${i}"${i === 0 ? ' selected' : ''}>${new Date(s.created).toLocaleDateString()}</option>`).join('')}</select></label> <label>To <select id="cb">${d.scans.map((s, i) => `<option value="${i}"${i === d.scans.length - 1 ? ' selected' : ''}>${new Date(s.created).toLocaleDateString()}</option>`).join('')}</select></label></div><div id="cmpout"></div></div>` : ''}
+  <p class="noprint" style="text-align:center"><button id="pr">Save as PDF / Print</button> <button id="csv">Download CSV</button></p>
   <footer>${d.brand.footer ? esc(d.brand.footer) + '<br>' : ''}Prepared by ${esc(d.brand.name || 'your agency')}</footer>`;
+
  document.getElementById('pr').addEventListener('click', () => window.print());
+ document.getElementById('csv').addEventListener('click', () => {
+  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const lines = ['Date,Mode,Row,Column,Latitude,Longitude,Rank'];
+  d.scans.forEach(s => s.points.forEach(p => lines.push([new Date(s.created).toISOString().slice(0, 10), s.mode === 'live' ? 'real' : 'sample', p.row, p.col, p.lat, p.lng, p.rank ?? 'not found'].map(q).join(','))));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
+  a.download = (d.business.name + ' ' + d.keyword).replace(/[^\w]+/g, '-').toLowerCase() + '.csv'; a.click(); URL.revokeObjectURL(a.href);
+ });
+ const cmp = document.getElementById('cmp');
+ if (cmp) {
+  const stat = s => { const f = s.points.filter(p => p.rank); return { avg: f.length ? f.reduce((t, p) => t + p.rank, 0) / f.length : null, top3: s.points.length ? Math.round(100 * f.filter(p => p.rank <= 3).length / s.points.length) : 0 }; };
+  const draw = () => {
+   const A = d.scans[+document.getElementById('ca').value], B = d.scans[+document.getElementById('cb').value];
+   const key = p => p.row != null ? p.row + ',' + p.col : p.lat + ',' + p.lng, am = new Map(A.points.map(p => [key(p), p.rank]));
+   let up = 0, down = 0; B.points.forEach(p => { const o = am.get(key(p)); if (o == null && p.rank == null) return; const x = o ?? 99, y = p.rank ?? 99; if (y < x) up++; else if (y > x) down++; });
+   const sa = stat(A), sb = stat(B), dAvg = sa.avg != null && sb.avg != null ? (sb.avg - sa.avg).toFixed(1) : null;
+   const mini = s => { const n = s.size; return `<div style="display:grid;grid-template-columns:repeat(${n},1fr);gap:3px;max-width:240px">${[...s.points].sort((a, b) => (a.row - b.row) || (a.col - b.col)).map(p => `<div style="background:${color(p.rank)};color:#fff;border-radius:6px;text-align:center;font-size:11px;font-weight:700;padding:5px 0">${p.rank || '–'}</div>`).join('')}</div>`; };
+   document.getElementById('cmpout').innerHTML = `<div class="stats" style="margin:10px 0"><div><small>Average rank</small><b>${sa.avg == null ? '–' : sa.avg.toFixed(1)} → ${sb.avg == null ? '–' : sb.avg.toFixed(1)}</b>${dAvg == null ? '' : `<small>${dAvg < 0 ? 'improved by ' + (-dAvg) : dAvg > 0 ? 'dropped by ' + dAvg : 'no change'}</small>`}</div><div><small>Top-3 coverage</small><b>${sa.top3}% → ${sb.top3}%</b></div><div><small>Spots improved / dropped</small><b>${up} / ${down}</b></div></div>
+    <div style="display:flex;gap:18px;flex-wrap:wrap"><div><small>${new Date(A.created).toLocaleDateString()}</small>${mini(A)}</div><div><small>${new Date(B.created).toLocaleDateString()}</small>${mini(B)}</div></div>`;
+  };
+  cmp.addEventListener('change', draw); draw();
+ }
 })();
