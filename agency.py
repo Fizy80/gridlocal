@@ -361,8 +361,32 @@ def overtakes(prev_pts, last_pts):
     return found
 
 
+def _mutes(c, aid):
+    return _get(c, 'mute:' + aid) or []
+
+
+def mute(handler, c, account, data, on):
+    aid = account['id']
+    b = c.execute('SELECT name FROM businesses WHERE id=? AND account_id=?', (data.get('business_id'), aid)).fetchone()
+    if not b:
+        return handler.respond({'error': 'Location not found.'}, 404)
+    comp = data.get('competitor')
+    if comp is not None and (not isinstance(comp, str) or not 0 < len(comp) <= 200):
+        raise ValueError('Invalid competitor.')
+    rule = {'business_id': data['business_id'], 'competitor': comp}
+    rules = [r for r in _mutes(c, aid) if r != rule]
+    if on:
+        if len(rules) >= 200:
+            raise ValueError('You have muted the maximum number of alerts. Unmute some first.')
+        rules.append(rule)
+    _put(c, 'mute:' + aid, rules)
+    c.commit()
+    return handler.respond({'ok': True})
+
+
 def alerts(handler, c, account):
     aid = account['id']
+    rules = _mutes(c, aid)
     out = []
     for combo in c.execute("SELECT s.business_id, b.name AS business_name, s.keyword, s.platform FROM scans s JOIN businesses b ON b.id=s.business_id WHERE s.account_id=? AND s.status IN ('complete','partial') GROUP BY s.business_id, b.name, s.keyword, s.platform ORDER BY MAX(s.created) DESC LIMIT 40", (aid,)).fetchall():
         rows = c.execute("SELECT created, results, mode FROM scans WHERE account_id=? AND business_id=? AND keyword=? AND platform=? AND status IN ('complete','partial') ORDER BY created DESC LIMIT 2",
@@ -370,10 +394,14 @@ def alerts(handler, c, account):
         if len(rows) < 2:
             continue
         for name, spots in overtakes(json.loads(rows[1]['results']), json.loads(rows[0]['results'])).items():
+            if any(r['business_id'] == combo['business_id'] and r['competitor'] in (None, name) for r in rules):
+                continue
             out.append({'business_id': combo['business_id'], 'business_name': combo['business_name'], 'keyword': combo['keyword'], 'platform': combo['platform'], 'competitor': name,
                         'spots': len(spots), 'where': spots[:6], 'since': rows[1]['created'], 'on': rows[0]['created'], 'sample': rows[0]['mode'] != 'live'})
     out.sort(key=lambda a: (-a['spots'], a['on']))
-    return handler.respond({'alerts': out[:30]})
+    names = {r['id']: r['name'] for r in c.execute('SELECT id, name FROM businesses WHERE account_id=?', (aid,)).fetchall()}
+    muted = [{**r, 'business_name': names.get(r['business_id'], '(deleted location)')} for r in rules]
+    return handler.respond({'alerts': out[:30], 'muted': muted})
 
 
 def competitors(handler, c, account, query):
@@ -449,7 +477,8 @@ def handle_post(handler, c, account, aid, path, data):
         handler.respond({'error': 'These tools are part of the Agency plan.'}, 403)
         return True
     routes = {'/api/agency/schedules': create_schedule, '/api/agency/schedules/update': update_schedule, '/api/agency/schedules/run': run_now,
-              '/api/agency/brand': save_brand, '/api/agency/reports': create_report, '/api/agency/reports/revoke': revoke_report}
+              '/api/agency/brand': save_brand, '/api/agency/reports': create_report, '/api/agency/reports/revoke': revoke_report,
+              '/api/agency/alerts/mute': lambda h, c, a, d: mute(h, c, a, d, True), '/api/agency/alerts/unmute': lambda h, c, a, d: mute(h, c, a, d, False)}
     fn = routes.get(path)
     if not fn:
         return None

@@ -31,6 +31,20 @@
   const W = 560, H = 160, pad = 28, max = Math.max(...h.map(x => x.avg), 5), x = i => pad + i * (W - 2 * pad) / (h.length - 1), y = v => pad + (v / max) * (H - 2 * pad);
   trend = `<div class="card"><b>Average rank over time</b> <small>(lower is better)</small><svg viewBox="0 0 ${W} ${H}"><polyline fill="none" stroke="var(--brand)" stroke-width="3" points="${h.map((p, i) => x(i).toFixed(1) + ',' + y(p.avg).toFixed(1)).join(' ')}"/>${h.map((p, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(p.avg).toFixed(1)}" r="4" fill="var(--brand)"/>`).join('')}<text x="${pad}" y="14" font-size="11" fill="#5b6068">${new Date(h[0].created).toLocaleDateString()}</text><text x="${W - pad}" y="14" font-size="11" text-anchor="end" fill="#5b6068">${new Date(h[h.length - 1].created).toLocaleDateString()}</text></svg></div>`;
  }
+ function whyNote() {
+  if (d.scans.length < 2) return '';
+  const A = d.scans[d.scans.length - 2], B = d.scans[d.scans.length - 1], key = p => p.row != null ? p.row + ',' + p.col : p.lat + ',' + p.lng, am = new Map(A.points.map(p => [key(p), p.rank]));
+  const pos = [], ch = []; const lats = B.points.map(p => p.lat), lngs = B.points.map(p => p.lng), cla = (Math.min(...lats) + Math.max(...lats)) / 2, cln = (Math.min(...lngs) + Math.max(...lngs)) / 2;
+  B.points.forEach(p => { if (!am.has(key(p))) return; const x = am.get(key(p)) ?? 99, y = p.rank ?? 99; if (x !== y) ch.push({ p, up: y < x, size: Math.abs(x - y) }); });
+  if (!ch.length) return 'Rankings are the same as last time in every spot we checked.';
+  const ups = ch.filter(c => c.up), downs = ch.filter(c => !c.up), main = ups.length >= downs.length ? ups : downs, dir = main === ups ? 'improved' : 'slipped';
+  const area = list => { const n = list.filter(c => c.p.lat > cla + 1e-9).length, s = list.filter(c => c.p.lat < cla - 1e-9).length, e = list.filter(c => c.p.lng > cln + 1e-9).length, w = list.filter(c => c.p.lng < cln - 1e-9).length; const ns = n > s * 1.5 ? 'north' : s > n * 1.5 ? 'south' : '', ew = e > w * 1.5 ? 'east' : w > e * 1.5 ? 'west' : ''; return ns && ew ? ns + '-' + ew : ns || ew || 'across'; };
+  const where = area(main), total = B.points.length;
+  let t = `${main.length} of ${total} spots ${dir}` + (where === 'across' ? ', spread across the whole area' : `, mostly in the ${where} part of the grid`) + '.';
+  const other = main === ups ? downs : ups; if (other.length) t += ` ${other.length} ${main === ups ? 'slipped' : 'improved'}.`;
+  const big = main.slice().sort((a, b) => b.size - a.size)[0]; if (big && big.size >= 3) t += ` The biggest move was ${big.size} places.`;
+  return t + (main === ups ? ' Good signs like this usually come from stronger reviews, fresher profile activity or nearby competitors dropping back.' : ' Slips like this are often caused by a competitor gaining reviews or activity nearby, so it is worth checking who moved up.');
+ }
  function changeCard() {
   const H = d.history; if (H.length < 2) return '<div class="card"><b>First report</b><br><small>Changes will show here after the next scan.</small></div>';
   const a = H[H.length - 2], b = H[H.length - 1], dt = new Date(a.created).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
@@ -39,7 +53,7 @@
   const col = good && !bad ? '#2e9e57' : bad && !good ? '#d9503f' : '#5b6068';
   const word = good && !bad ? 'Improved' : bad && !good ? 'Slipped' : 'Little change';
   const part = (label, v, unit, lowerBetter) => v == null ? '' : `<div><small>${label}</small><b style="color:${v === 0 ? '#5b6068' : (v < 0) === lowerBetter ? '#2e9e57' : '#d9503f'}">${v > 0 ? '▲ +' : v < 0 ? '▼ ' : ''}${v}${unit}</b></div>`;
-  return `<div class="card" style="border-left:6px solid ${col}"><b style="color:${col}">${word} since the last report (${dt})</b><div class="stats" style="margin-top:8px">${part('Average rank (lower is better)', dAvg, '', true)}${part('Top-3 coverage', dTop, ' pts', false)}${part('Spots where found', b.found - a.found, '', false)}</div></div>`;
+  return `<div class="card" style="border-left:6px solid ${col}"><b style="color:${col}">${word} since the last report (${dt})</b><div class="stats" style="margin-top:8px">${part('Average rank (lower is better)', dAvg, '', true)}${part('Top-3 coverage', dTop, ' pts', false)}${part('Spots where found', b.found - a.found, '', false)}</div><p style="margin:10px 0 0;font-size:14px;color:#3a3f46"><b>What changed:</b> ${esc(whyNote())}</p></div>`;
  }
  const head = `<header>${d.brand.logo ? `<img src="${esc(d.brand.logo)}" alt="">` : ''}<b>${esc(d.brand.name || 'Local ranking report')}</b></header>`;
  app.innerHTML = `${head}<h1>${esc(d.business.name)}</h1><p class="sub">${esc(d.business.address)}<br>“${esc(d.keyword)}” on ${esc(d.platform)} · scanned ${new Date(L.created).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}</p>

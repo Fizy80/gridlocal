@@ -52,10 +52,14 @@
  }
 
  function alertHtml() {
-  if (!alertsData || !alertsData.alerts.length) return alertsData ? '<div class="ag-box"><h3>Competitor alerts</h3><p class="ag-note">No rival has overtaken a client since the last scans. You will see it here when one does.</p></div>' : '';
-  return `<div class="ag-box" style="border-color:#f0b4a8"><h3>Competitor alerts <span class="ag-tag off">${alertsData.alerts.length}</span></h3><p class="ag-sub">Rivals that now rank above your client in spots where your client was ahead at the previous scan.</p>
-   <table class="ag-tbl"><tr><th>Client and keyword</th><th>Competitor</th><th>Spots lost</th><th>Latest scan</th></tr>${alertsData.alerts.map(x => `<tr><td><b>${E(x.business_name)}</b><br>${E(x.keyword)}</td><td>${E(x.competitor)}</td><td><b style="color:#b3261e">${x.spots}</b></td><td>${day(x.on)}${x.sample ? ' <small>(sample)</small>' : ''}</td></tr>`).join('')}</table>
-   <p class="ag-note">Email alerts will follow once email sending is set up.</p></div>`;
+  if (!alertsData) return '';
+  const rows = alertsData.alerts, muted = alertsData.muted || [];
+  const mutedList = muted.length ? `<details style="margin-top:10px"><summary class="ag-note">Muted alerts (${muted.length})</summary><table class="ag-tbl">${muted.map(m => `<tr><td>${E(m.business_name)}</td><td>${m.competitor ? E(m.competitor) : '<i>all competitors</i>'}</td><td class="ag-btns"><button class="secondary" data-unmute="${E(m.business_id)}" data-comp="${E(m.competitor ?? '')}" data-all="${m.competitor ? '' : '1'}">Unmute</button></td></tr>`).join('')}</table></details>` : '';
+  if (!rows.length) return `<div class="ag-box"><h3>Competitor alerts</h3><p class="ag-note">No rival has overtaken a client since the last scans. You will see it here when one does.</p>${mutedList}</div>`;
+  return `<div class="ag-box" style="border-color:#f0b4a8"><h3>Competitor alerts <span class="ag-tag off">${rows.length}</span></h3><p class="ag-sub">Rivals that now rank above your client in spots where your client was ahead at the previous scan.</p>
+   <table class="ag-tbl"><tr><th>Client and keyword</th><th>Competitor</th><th>Spots lost</th><th>Latest scan</th><th></th></tr>${rows.map(x => `<tr><td><b>${E(x.business_name)}</b><br>${E(x.keyword)}</td><td>${E(x.competitor)}</td><td><b style="color:#b3261e">${x.spots}</b></td><td>${day(x.on)}${x.sample ? ' <small>(sample)</small>' : ''}</td>
+   <td class="ag-btns"><button class="secondary" data-mute="${E(x.business_id)}" data-comp="${E(x.competitor)}">Mute competitor</button><button class="secondary" data-mute="${E(x.business_id)}" data-all="1">Mute client</button></td></tr>`).join('')}</table>
+   <p class="ag-note">Email alerts will follow once email sending is set up.</p>${mutedList}</div>`;
  }
  function draw() {
   if (!sched || !reports) { section.innerHTML = '<div class="ag-box">Loading…</div>'; return; }
@@ -132,6 +136,8 @@
  section.addEventListener('click', async e => {
   const t = e.target;
   if (t.id === 'ag-logo-clear') { logo = ''; const p = document.getElementById('ag-logo-prev'); p.hidden = true; return; }
+  const mu = t.closest('[data-mute]'), un = t.closest('[data-unmute]');
+  if (mu || un) { const el = mu || un; try { await api(mu ? 'agency/alerts/mute' : 'agency/alerts/unmute', { business_id: el.dataset.mute || el.dataset.unmute, competitor: el.dataset.all ? null : el.dataset.comp }); await reload(); } catch (x) { toast(x.message); } return; }
   const run = t.closest('[data-run]'), pause = t.closest('[data-pause]'), resume = t.closest('[data-resume]'), del = t.closest('[data-del]'), cp = t.closest('[data-copy]'), rev = t.closest('[data-revoke]');
   try {
    if (run) { run.disabled = true; run.textContent = 'Running…'; const r = await api('agency/schedules/run', { id: run.dataset.run }); toast(r.message); await reload(); await (typeof refresh === 'function' ? refresh() : 0); }
