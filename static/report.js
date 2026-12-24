@@ -31,9 +31,20 @@
   const W = 560, H = 160, pad = 28, max = Math.max(...h.map(x => x.avg), 5), x = i => pad + i * (W - 2 * pad) / (h.length - 1), y = v => pad + (v / max) * (H - 2 * pad);
   trend = `<div class="card"><b>Average rank over time</b> <small>(lower is better)</small><svg viewBox="0 0 ${W} ${H}"><polyline fill="none" stroke="var(--brand)" stroke-width="3" points="${h.map((p, i) => x(i).toFixed(1) + ',' + y(p.avg).toFixed(1)).join(' ')}"/>${h.map((p, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(p.avg).toFixed(1)}" r="4" fill="var(--brand)"/>`).join('')}<text x="${pad}" y="14" font-size="11" fill="#5b6068">${new Date(h[0].created).toLocaleDateString()}</text><text x="${W - pad}" y="14" font-size="11" text-anchor="end" fill="#5b6068">${new Date(h[h.length - 1].created).toLocaleDateString()}</text></svg></div>`;
  }
+ function changeCard() {
+  const H = d.history; if (H.length < 2) return '<div class="card"><b>First report</b><br><small>Changes will show here after the next scan.</small></div>';
+  const a = H[H.length - 2], b = H[H.length - 1], dt = new Date(a.created).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
+  const dAvg = a.avg != null && b.avg != null ? +(b.avg - a.avg).toFixed(1) : null, dTop = a.top3 != null && b.top3 != null ? b.top3 - a.top3 : null;
+  const good = (dAvg != null && dAvg < 0) || (dTop != null && dTop > 0), bad = (dAvg != null && dAvg > 0) || (dTop != null && dTop < 0);
+  const col = good && !bad ? '#2e9e57' : bad && !good ? '#d9503f' : '#5b6068';
+  const word = good && !bad ? 'Improved' : bad && !good ? 'Slipped' : 'Little change';
+  const part = (label, v, unit, lowerBetter) => v == null ? '' : `<div><small>${label}</small><b style="color:${v === 0 ? '#5b6068' : (v < 0) === lowerBetter ? '#2e9e57' : '#d9503f'}">${v > 0 ? '▲ +' : v < 0 ? '▼ ' : ''}${v}${unit}</b></div>`;
+  return `<div class="card" style="border-left:6px solid ${col}"><b style="color:${col}">${word} since the last report (${dt})</b><div class="stats" style="margin-top:8px">${part('Average rank (lower is better)', dAvg, '', true)}${part('Top-3 coverage', dTop, ' pts', false)}${part('Spots where found', b.found - a.found, '', false)}</div></div>`;
+ }
  const head = `<header>${d.brand.logo ? `<img src="${esc(d.brand.logo)}" alt="">` : ''}<b>${esc(d.brand.name || 'Local ranking report')}</b></header>`;
  app.innerHTML = `${head}<h1>${esc(d.business.name)}</h1><p class="sub">${esc(d.business.address)}<br>“${esc(d.keyword)}” on ${esc(d.platform)} · scanned ${new Date(L.created).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}</p>
   ${demo ? '<div class="notice">Sample data: these rankings are illustrative, not real search results.</div>' : ''}
+  ${changeCard()}
   <div class="card"><div class="stats"><div><small>Average rank</small><b>${L.avg ?? '–'}</b></div><div><small>Top-3 coverage</small><b>${L.top3 == null ? '–' : L.top3 + '%'}</b></div><div><small>Spots where found</small><b>${L.found}/${L.total}</b></div></div></div>
   <div class="card">${map || '<p>No map points available.</p>'}</div>${trend}
   ${d.scans.length > 1 ? `<div class="card noprint" id="cmp"><b>Compare two dates</b><div class="cmpsel"><label>From <select id="ca">${d.scans.map((s, i) => `<option value="${i}"${i === 0 ? ' selected' : ''}>${new Date(s.created).toLocaleDateString()}</option>`).join('')}</select></label> <label>To <select id="cb">${d.scans.map((s, i) => `<option value="${i}"${i === d.scans.length - 1 ? ' selected' : ''}>${new Date(s.created).toLocaleDateString()}</option>`).join('')}</select></label></div><div id="cmpout"></div></div>` : ''}

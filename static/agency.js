@@ -17,7 +17,7 @@
  .ag-btns{display:flex;gap:6px;flex-wrap:wrap}.ag-btns button,.ag-btns a{font-size:12px;padding:4px 9px}
  @media(max-width:640px){.ag-brand{grid-template-columns:1fr}}`;
  document.head.append(css);
- let sched = null, reports = null, loading = false, logo = null, comp = null, compIdx = 0;
+ let badgeAt = 0, alertsData = null, sched = null, reports = null, loading = false, logo = null, comp = null, compIdx = 0;
  const E = s => esc(String(s ?? ''));
  const day = s => s ? new Date(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—';
 
@@ -50,12 +50,19 @@
   try { comp = await api(`agency/competitors?business_id=${encodeURIComponent(x.business_id)}&keyword=${encodeURIComponent(x.keyword)}&platform=${encodeURIComponent(x.platform)}`); } catch (e) { comp = { error: e.message }; }
   const el = document.getElementById('ag-comp'); if (el) el.innerHTML = compHtml();
  }
+
+ function alertHtml() {
+  if (!alertsData || !alertsData.alerts.length) return alertsData ? '<div class="ag-box"><h3>Competitor alerts</h3><p class="ag-note">No rival has overtaken a client since the last scans. You will see it here when one does.</p></div>' : '';
+  return `<div class="ag-box" style="border-color:#f0b4a8"><h3>Competitor alerts <span class="ag-tag off">${alertsData.alerts.length}</span></h3><p class="ag-sub">Rivals that now rank above your client in spots where your client was ahead at the previous scan.</p>
+   <table class="ag-tbl"><tr><th>Client and keyword</th><th>Competitor</th><th>Spots lost</th><th>Latest scan</th></tr>${alertsData.alerts.map(x => `<tr><td><b>${E(x.business_name)}</b><br>${E(x.keyword)}</td><td>${E(x.competitor)}</td><td><b style="color:#b3261e">${x.spots}</b></td><td>${day(x.on)}${x.sample ? ' <small>(sample)</small>' : ''}</td></tr>`).join('')}</table>
+   <p class="ag-note">Email alerts will follow once email sending is set up.</p></div>`;
+ }
  function draw() {
   if (!sched || !reports) { section.innerHTML = '<div class="ag-box">Loading…</div>'; return; }
   const biz = (state.businesses || []);
   const b = reports.brand;
   const origin = location.origin;
-  section.innerHTML = `
+  section.innerHTML = `${alertHtml()}
   <div class="ag-box"><h3>Scheduled scans</h3><p class="ag-sub">Pick a location and keyword once. Gridlocal re-scans it every day, week or month, so the trend line builds itself. Each run uses credits like a normal scan; a schedule pauses itself if credits run out.</p>
    <form id="ag-sform" class="ag-form">
     <label>Location<select id="ag-biz">${biz.map(x => `<option value="${E(x.id)}">${E(x.name)}</option>`).join('') || '<option value="">Add a location first</option>'}</select></label>
@@ -87,11 +94,11 @@
 
  async function load() {
   if (loading) return; loading = true;
-  try { [sched, reports] = await Promise.all([api('agency/schedules'), api('agency/reports')]); }
+  try { [sched, reports, alertsData] = await Promise.all([api('agency/schedules'), api('agency/reports'), api('agency/alerts')]); }
   catch (x) { section.innerHTML = `<div class="ag-box">${E(x.message)}</div>`; loading = false; return; }
   loading = false; draw();
  }
- async function reload() { try { [sched, reports] = await Promise.all([api('agency/schedules'), api('agency/reports')]); draw(); } catch (x) { toast(x.message); } }
+ async function reload() { try { [sched, reports, alertsData] = await Promise.all([api('agency/schedules'), api('agency/reports'), api('agency/alerts')]); draw(); } catch (x) { toast(x.message); } }
 
  section.addEventListener('submit', async e => {
   e.preventDefault();
@@ -141,6 +148,7 @@
   const have = document.getElementById('nav-agency');
   if (nav && ok && !have) { const btn = document.createElement('button'); btn.id = 'nav-agency'; btn.dataset.view = 'agency'; btn.innerHTML = '<b class="ico">◫</b><span>Agency</span>'; nav.append(btn); }
   if (have && !ok) have.remove();
+  if (nav && ok && Date.now() - badgeAt > 120000) { badgeAt = Date.now(); api('agency/alerts').then(r => { const n = document.getElementById('nav-agency'); if (n) n.querySelector('span').textContent = r.alerts.length ? `Agency (${r.alerts.length})` : 'Agency'; }).catch(() => {}); }
  }, 1000);
- new MutationObserver(() => { if (!section.hidden) { sched = reports = comp = null; draw(); load(); } }).observe(section, { attributes: true, attributeFilter: ['hidden'] });
+ new MutationObserver(() => { if (!section.hidden) { sched = reports = comp = alertsData = null; draw(); load(); } }).observe(section, { attributes: true, attributeFilter: ['hidden'] });
 })();

@@ -336,6 +336,46 @@ def public_report(handler, c, token):
 
 # ---------------------------------------------------------------- competitor tracking (Stage B)
 
+def _key(p):
+    return (p.get('row'), p.get('col')) if p.get('row') is not None else (p.get('lat'), p.get('lng'))
+
+
+def overtakes(prev_pts, last_pts):
+    """Competitors that now outrank the client in spots where the client used to be ahead of them (or they were absent)."""
+    before = {_key(p): p for p in prev_pts if p.get('status') not in ('pending', 'error')}
+    found = {}
+    for p in last_pts:
+        if p.get('status') in ('pending', 'error'):
+            continue
+        old = before.get(_key(p))
+        if not old:
+            continue
+        mine_now, mine_old = p.get('rank') or 99, old.get('rank') or 99
+        old_comp = {x.get('name'): x.get('rank') or 99 for x in old.get('competitors') or [] if not x.get('target')}
+        for x in p.get('competitors') or []:
+            n, r = x.get('name'), x.get('rank')
+            if x.get('target') or not n or not r:
+                continue
+            if r < mine_now and old_comp.get(n, 99) > mine_old:
+                found.setdefault(n, []).append({'row': p.get('row'), 'col': p.get('col'), 'them': r, 'you': p.get('rank')})
+    return found
+
+
+def alerts(handler, c, account):
+    aid = account['id']
+    out = []
+    for combo in c.execute("SELECT s.business_id, b.name AS business_name, s.keyword, s.platform FROM scans s JOIN businesses b ON b.id=s.business_id WHERE s.account_id=? AND s.status IN ('complete','partial') GROUP BY s.business_id, b.name, s.keyword, s.platform ORDER BY MAX(s.created) DESC LIMIT 40", (aid,)).fetchall():
+        rows = c.execute("SELECT created, results, mode FROM scans WHERE account_id=? AND business_id=? AND keyword=? AND platform=? AND status IN ('complete','partial') ORDER BY created DESC LIMIT 2",
+                         (aid, combo['business_id'], combo['keyword'], combo['platform'])).fetchall()
+        if len(rows) < 2:
+            continue
+        for name, spots in overtakes(json.loads(rows[1]['results']), json.loads(rows[0]['results'])).items():
+            out.append({'business_id': combo['business_id'], 'business_name': combo['business_name'], 'keyword': combo['keyword'], 'platform': combo['platform'], 'competitor': name,
+                        'spots': len(spots), 'where': spots[:6], 'since': rows[1]['created'], 'on': rows[0]['created'], 'sample': rows[0]['mode'] != 'live'})
+    out.sort(key=lambda a: (-a['spots'], a['on']))
+    return handler.respond({'alerts': out[:30]})
+
+
 def competitors(handler, c, account, query):
     """Per-scan standing of the target and the competitors that appeared, from data scans already stored (no provider cost)."""
     aid = account['id']
@@ -392,6 +432,8 @@ def handle_get(handler, c, account, path):
         handler.respond({'brand': get_brand(c, account['id'])})
     elif path == '/api/agency/reports':
         list_reports(handler, c, account)
+    elif path == '/api/agency/alerts':
+        alerts(handler, c, account)
     elif path == '/api/agency/competitors':
         competitors(handler, c, account, __import__('urllib.parse', fromlist=['x']).parse_qs(__import__('urllib.parse', fromlist=['x']).urlparse(handler.path).query))
     else:
