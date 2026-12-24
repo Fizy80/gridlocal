@@ -840,6 +840,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             return
+        if path == '/api/cron/schedules':
+            # Vercel Cron calls this daily. With CRON_SECRET set, Vercel sends it as a bearer token and anything else is refused.
+            secret = os.environ.get('CRON_SECRET', '')
+            if secret and not hmac.compare_digest(self.headers.get('Authorization', ''), 'Bearer ' + secret):
+                return self.respond({'error': 'Not allowed.'}, 401)
+            import agency
+            with connect() as c:
+                return agency.cron(self, c)
+        if path.startswith('/api/public-report/'):
+            import agency
+            with connect() as c:
+                return agency.public_report(self, c, path.rsplit('/', 1)[-1])
+        if path.startswith('/report/'):
+            path = '/report.html'
         if path.startswith('/r/'):
             with connect() as c:
                 if extras.referral_redirect(self, c, path):

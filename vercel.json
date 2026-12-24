@@ -1,1 +1,1 @@
-{"functions":{"server.py":{"includeFiles":"static/**","maxDuration":60}}}
+{"functions":{"server.py":{"includeFiles":"static/**","maxDuration":60}},"crons":[{"path":"/api/cron/schedules","schedule":"0 6 * * *"}]}

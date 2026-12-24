@@ -515,6 +515,9 @@ def usage_limit(handler, c, account):
 
 
 def handle_get(handler, c, account, path):
+    if path.startswith('/api/agency/'):
+        import agency
+        return agency.handle_get(handler, c, account, path)
     if path == '/api/platform-status':
         return handler.respond({'platforms': platform_status(handler, c), 'admin': bool(_server(handler).is_admin(account['email']))})
     if path == '/api/usage-limit':
@@ -610,6 +613,9 @@ def retry_failed_points(handler, c, account, aid, sid):
 
 
 def handle_post(handler, c, account, aid, path, data):
+    if path.startswith('/api/agency/'):
+        import agency
+        return agency.handle_post(handler, c, account, aid, path, data)
     m = re.match(r'^/api/scans/([0-9a-f]{32})/retry$', path)
     if m:
         return retry_failed_points(handler, c, account, aid, m.group(1))
@@ -981,8 +987,8 @@ def resolve_view_as(handler, c, header):
 # the Plans page, the locked-feature panel inside Starter/Growth accounts and Admin all read it through plan_matrix().
 AGENCY_ONLY = [
     ('Team seats and roles', 'Invite teammates with their own logins and roles.', 'coming_soon'),
-    ('White-label reports', 'Your logo and colors on shareable client report links, plus scheduled PDF and email reports.', 'coming_soon'),
-    ('Scheduled recurring scans', 'Daily, weekly or monthly scans with trend lines, run for you.', 'coming_soon'),
+    ('White-label reports', 'Your logo and colors on shareable client report links that clients open without signing in, with a Save as PDF button. Emailed reports are coming soon.', 'live'),
+    ('Scheduled recurring scans', 'Daily, weekly or monthly scans run for you, with trend lines. Pauses itself if credits run out.', 'live'),
     ('Competitor tracking', 'See which competitors beat your clients at each grid point.', 'coming_soon'),
     ('Client read-only portal', 'Give each client a login to see only their own rankings.', 'coming_soon'),
     ('Bulk CSV setup', 'Import many locations and keywords at once.', 'coming_soon'),

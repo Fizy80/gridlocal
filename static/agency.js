@@ -1,0 +1,123 @@
+// Agency tools: scheduled recurring scans, white-label branding and shareable client report links.
+(() => {
+ titles.agency = ['Agency', 'Run your clients on autopilot.', 'Schedule recurring scans, brand your reports with your own logo and send clients a live report link.'];
+ const section = document.createElement('section');
+ section.id = 'agency-view'; section.hidden = true;
+ document.getElementById('billing-view').after(section);
+ const css = document.createElement('style');
+ css.textContent = `.ag-box{background:#fff;border:1.5px solid rgba(13,14,15,.1);border-radius:14px;padding:18px 20px;margin:0 0 16px;max-width:900px}
+ .ag-box h3{margin:0 0 4px}.ag-box p.ag-sub{margin:0 0 12px;color:var(--muted);font-size:13.5px}
+ .ag-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
+ .ag-form label{display:block;font-weight:600;font-size:12.5px}.ag-form select,.ag-form input[type=text]{width:100%;margin-top:4px;padding:8px 10px}
+ .ag-tbl{width:100%;border-collapse:collapse;font-size:13px;margin-top:12px}.ag-tbl th,.ag-tbl td{text-align:left;padding:8px 9px;border-bottom:1px solid rgba(13,14,15,.1);vertical-align:top}
+ .ag-tag{display:inline-block;font-size:11px;font-weight:700;border-radius:99px;padding:2px 9px;background:#e8f5e9;color:#1b6b2f}.ag-tag.off{background:#fff4e0;color:#b36b00}
+ .ag-note{font-size:12.5px;color:var(--muted);margin:6px 0 0}.ag-err{color:#b3261e;font-size:13px;min-height:18px;margin:6px 0 0}
+ .ag-brand{display:grid;grid-template-columns:1fr 1fr;gap:12px}.ag-brand label{display:block;font-weight:600;font-size:12.5px}.ag-brand input[type=text]{width:100%;margin-top:4px;padding:8px 10px}
+ .ag-logo{height:44px;max-width:160px;object-fit:contain;border:1px dashed rgba(13,14,15,.2);border-radius:8px;padding:3px;background:#fff;margin-top:6px}
+ .ag-btns{display:flex;gap:6px;flex-wrap:wrap}.ag-btns button,.ag-btns a{font-size:12px;padding:4px 9px}
+ @media(max-width:640px){.ag-brand{grid-template-columns:1fr}}`;
+ document.head.append(css);
+ let sched = null, reports = null, loading = false, logo = null;
+ const E = s => esc(String(s ?? ''));
+ const day = s => s ? new Date(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—';
+
+ function schedRows() {
+  if (!sched.schedules.length) return '<p class="ag-note">No schedules yet. Add one above and it runs on its own.</p>';
+  return `<table class="ag-tbl"><tr><th>Location and keyword</th><th>Grid</th><th>Repeats</th><th>Next run</th><th>Last run</th><th>Cost per run</th><th></th></tr>${sched.schedules.map(s => `<tr>
+   <td><b>${E(s.business_name)}</b><br>${E(s.keyword)} <small>(${E(sched.platforms[s.platform] || s.platform)})</small></td>
+   <td>${s.size} × ${s.size}</td><td>${E(s.frequency)}</td>
+   <td>${s.active ? day(s.next_run) : '<span class="ag-tag off">Paused</span>'}</td>
+   <td>${day(s.last_run)}<br><small>${E(s.paused_reason || s.last_status)}</small></td>
+   <td>${s.units.toLocaleString()} credits</td>
+   <td class="ag-btns"><button class="secondary" data-run="${s.id}">Run now</button><button class="secondary" data-${s.active ? 'pause' : 'resume'}="${s.id}">${s.active ? 'Pause' : 'Resume'}</button><button class="secondary" data-del="${s.id}">Delete</button></td></tr>`).join('')}</table>`;
+ }
+
+ function draw() {
+  if (!sched || !reports) { section.innerHTML = '<div class="ag-box">Loading…</div>'; return; }
+  const biz = (state.businesses || []);
+  const b = reports.brand;
+  const origin = location.origin;
+  section.innerHTML = `
+  <div class="ag-box"><h3>Scheduled scans</h3><p class="ag-sub">Pick a location and keyword once. Gridlocal re-scans it every day, week or month, so the trend line builds itself. Each run uses credits like a normal scan; a schedule pauses itself if credits run out.</p>
+   <form id="ag-sform" class="ag-form">
+    <label>Location<select id="ag-biz">${biz.map(x => `<option value="${E(x.id)}">${E(x.name)}</option>`).join('') || '<option value="">Add a location first</option>'}</select></label>
+    <label>Keyword<input id="ag-kw" type="text" maxlength="120" placeholder="e.g. emergency plumber" required></label>
+    <label>Platform<select id="ag-plat">${Object.entries(sched.platforms).map(([k, n]) => `<option value="${k}">${E(n)}</option>`).join('')}</select></label>
+    <label>Grid<select id="ag-size">${sched.sizes.map(n => `<option value="${n}"${n === 5 ? ' selected' : ''}>${n} × ${n}</option>`).join('')}</select></label>
+    <label>Repeat<select id="ag-freq">${sched.frequencies.map(f => `<option value="${f}"${f === 'weekly' ? ' selected' : ''}>${f[0].toUpperCase() + f.slice(1)}</option>`).join('')}</select></label>
+    <button class="primary" type="submit">Add schedule</button></form>
+   <p class="ag-err" id="ag-err"></p>
+   ${schedRows()}
+   <p class="ag-note">Up to ${sched.max} schedules. Scheduled scans run once a day around 6 AM UTC. Emailing reports on a schedule is coming soon.</p></div>
+  <div class="ag-box"><h3>Your branding</h3><p class="ag-sub">Shown on the client report pages you share. Clients never see Gridlocal prices, credits or other customers.</p>
+   <form id="ag-bform"><div class="ag-brand">
+    <label>Agency name<input id="ag-bname" type="text" maxlength="60" value="${E(b.name)}" placeholder="Your agency name" required></label>
+    <label>Brand color<input id="ag-bcolor" type="color" value="${E(b.color)}"></label>
+    <label>Logo (PNG, JPG or WebP, under 100 KB)<input id="ag-blogo" type="file" accept="image/png,image/jpeg,image/webp">${b.logo ? `<img class="ag-logo" id="ag-logo-prev" alt="Logo" src="${E(b.logo)}">` : '<img class="ag-logo" id="ag-logo-prev" alt="" hidden>'}</label>
+    <label>Footer text<input id="ag-bfoot" type="text" maxlength="200" value="${E(b.footer)}" placeholder="e.g. Questions? Call 555-0100"></label></div>
+    <p><button class="primary" type="submit">Save branding</button> <button class="secondary" type="button" id="ag-logo-clear">Remove logo</button></p><p class="ag-err" id="ag-berr"></p></form></div>
+  <div class="ag-box"><h3>Client report links</h3><p class="ag-sub">A private link anyone can open without signing in. It always shows your latest scan for that keyword, with a trend, and can be saved as a PDF. Revoke it any time.</p>
+   <form id="ag-rform" class="ag-form"><label>Report<select id="ag-rcombo">${reports.combos.map((x, i) => `<option value="${i}">${E(x.business_name)} · ${E(x.keyword)} · ${E(sched.platforms[x.platform] || x.platform)}</option>`).join('') || '<option value="">Run a scan first</option>'}</select></label>
+    <button class="primary" type="submit">Create link</button></form><p class="ag-err" id="ag-rerr"></p>
+   ${reports.reports.length ? `<table class="ag-tbl"><tr><th>Report</th><th>Created</th><th></th></tr>${reports.reports.map(r => `<tr><td><b>${E(r.business_name)}</b><br>${E(r.keyword)} <small>(${E(sched.platforms[r.platform] || r.platform)})</small></td><td>${day(r.created)}</td>
+    <td class="ag-btns"><button class="secondary" data-copy="${E(r.token)}">Copy link</button><a class="secondary" href="${origin}/report/${E(r.token)}" target="_blank" rel="noopener">Open</a><button class="secondary" data-revoke="${E(r.token)}">Revoke</button></td></tr>`).join('')}</table>` : '<p class="ag-note">No links yet.</p>'}</div>`;
+ }
+
+ async function load() {
+  if (loading) return; loading = true;
+  try { [sched, reports] = await Promise.all([api('agency/schedules'), api('agency/reports')]); }
+  catch (x) { section.innerHTML = `<div class="ag-box">${E(x.message)}</div>`; loading = false; return; }
+  loading = false; draw();
+ }
+ async function reload() { try { [sched, reports] = await Promise.all([api('agency/schedules'), api('agency/reports')]); draw(); } catch (x) { toast(x.message); } }
+
+ section.addEventListener('submit', async e => {
+  e.preventDefault();
+  const id = e.target.id;
+  try {
+   if (id === 'ag-sform') {
+    await api('agency/schedules', { business_id: document.getElementById('ag-biz').value, keyword: document.getElementById('ag-kw').value, platform: document.getElementById('ag-plat').value, size: +document.getElementById('ag-size').value, frequency: document.getElementById('ag-freq').value });
+    toast('Schedule added. Its first run happens at the next daily run, or use Run now.'); await reload();
+   } else if (id === 'ag-bform') {
+    const payload = { name: document.getElementById('ag-bname').value, color: document.getElementById('ag-bcolor').value, footer: document.getElementById('ag-bfoot').value, logo: logo === null ? (reports.brand.logo || '') : logo };
+    await api('agency/brand', payload); logo = null; toast('Branding saved.'); await reload();
+   } else if (id === 'ag-rform') {
+    const x = reports.combos[+document.getElementById('ag-rcombo').value];
+    if (!x) throw Error('Run a scan first.');
+    const r = await api('agency/reports', { business_id: x.business_id, keyword: x.keyword, platform: x.platform });
+    try { await navigator.clipboard.writeText(location.origin + '/report/' + r.token); toast('Link created and copied.'); } catch (_) { toast('Link created.'); }
+    await reload();
+   }
+  } catch (x) { const el = document.getElementById(id === 'ag-sform' ? 'ag-err' : id === 'ag-bform' ? 'ag-berr' : 'ag-rerr'); if (el) el.textContent = x.message; }
+ });
+ section.addEventListener('change', e => {
+  if (e.target.id !== 'ag-blogo') return;
+  const f = e.target.files[0]; if (!f) return;
+  const err = document.getElementById('ag-berr');
+  if (f.size > 100000) { err.textContent = 'That logo is over 100 KB. Use a smaller image.'; e.target.value = ''; return; }
+  const r = new FileReader();
+  r.onload = () => { logo = r.result; const p = document.getElementById('ag-logo-prev'); p.src = logo; p.hidden = false; err.textContent = ''; };
+  r.readAsDataURL(f);
+ });
+ section.addEventListener('click', async e => {
+  const t = e.target;
+  if (t.id === 'ag-logo-clear') { logo = ''; const p = document.getElementById('ag-logo-prev'); p.hidden = true; return; }
+  const run = t.closest('[data-run]'), pause = t.closest('[data-pause]'), resume = t.closest('[data-resume]'), del = t.closest('[data-del]'), cp = t.closest('[data-copy]'), rev = t.closest('[data-revoke]');
+  try {
+   if (run) { run.disabled = true; run.textContent = 'Running…'; const r = await api('agency/schedules/run', { id: run.dataset.run }); toast(r.message); await reload(); await (typeof refresh === 'function' ? refresh() : 0); }
+   else if (pause) { await api('agency/schedules/update', { id: pause.dataset.pause, action: 'pause' }); await reload(); }
+   else if (resume) { await api('agency/schedules/update', { id: resume.dataset.resume, action: 'resume' }); await reload(); }
+   else if (del) { if (!confirm('Delete this schedule? Past scans stay in your history.')) return; await api('agency/schedules/update', { id: del.dataset.del, action: 'delete' }); await reload(); }
+   else if (cp) { const u = location.origin + '/report/' + cp.dataset.copy; try { await navigator.clipboard.writeText(u); toast('Link copied.'); } catch (_) { prompt('Copy this link:', u); } }
+   else if (rev) { if (!confirm('Revoke this link? Anyone who has it will see an error.')) return; await api('agency/reports/revoke', { token: rev.dataset.revoke }); await reload(); }
+  } catch (x) { toast(x.message); await reload(); }
+ });
+ setInterval(() => {
+  const nav = document.querySelector('nav[aria-label="Workspace"]');
+  const ok = state?.account && (state.account.admin || state.account.plan === 'agency');
+  const have = document.getElementById('nav-agency');
+  if (nav && ok && !have) { const btn = document.createElement('button'); btn.id = 'nav-agency'; btn.dataset.view = 'agency'; btn.innerHTML = '<b class="ico">◫</b><span>Agency</span>'; nav.append(btn); }
+  if (have && !ok) have.remove();
+ }, 1000);
+ new MutationObserver(() => { if (!section.hidden) { sched = reports = null; draw(); load(); } }).observe(section, { attributes: true, attributeFilter: ['hidden'] });
+})();
