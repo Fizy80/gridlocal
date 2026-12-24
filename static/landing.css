@@ -76,3 +76,18 @@
 #gl-gate .gate-plans .lp-card{display:flex;flex-direction:column;gap:6px}
 #gl-gate .gate-plans button{margin-top:auto}
 @media(max-width:760px){#gl-gate .gate-plans{grid-template-columns:1fr}}
+
+/* Agency-only upsell (Plans page and locked panel inside Starter/Growth) */
+.ag-box,.ag-locked{margin:28px 0 8px;padding:22px;border-radius:var(--r-md);background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow)}
+.ag-locked{margin:20px 0}
+.ag-head{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-start}
+.ag-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:12px}
+.ag-item{background:#fff;border:1px solid var(--line);border-radius:var(--r-sm);padding:14px;text-align:left;font-size:13px}
+.ag-item p{margin:6px 0 0;color:var(--muted);font-size:12.5px;line-height:1.45}
+.ag-tag{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.06em;padding:3px 9px;border-radius:99px;background:#eef1f2;color:#5b666a;margin-left:6px;text-transform:uppercase}
+.ag-tag.live{background:#e6f4ea;color:#1e8e3e}
+.ag-item.locked{position:relative;opacity:.6;filter:grayscale(.6);cursor:pointer;transition:opacity .2s,filter .2s}
+.ag-item.locked:hover{opacity:.95;filter:none}
+.ag-lock{position:absolute;right:12px;top:10px;font-size:13px}
+.ag-badge{display:inline-block;background:var(--orange);color:#fff;font-size:10px;font-weight:700;letter-spacing:.08em;padding:3px 9px;border-radius:99px;text-transform:uppercase}
+@media(max-width:900px){.ag-grid{grid-template-columns:1fr 1fr}}@media(max-width:560px){.ag-grid{grid-template-columns:1fr}}

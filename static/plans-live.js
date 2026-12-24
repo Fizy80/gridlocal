@@ -25,7 +25,7 @@
   const ids = Object.keys(state.plans);
   host.querySelectorAll('article.plan-card').forEach((card, i) => {
    const id = ids[i]; const key = [id, state.account.plan, pick(), current(), state.live_ready, !!(state.stripe && state.stripe.enabled)].join('|'); if (!id || card.dataset.live === key) return;
-   const lines = matrix.rows.filter(r => !SKIP.includes(r.label)).map(r => `<p>${esc(fmt(r.label, r.values[id]))}</p>`).join('');
+   const lines = matrix.rows.filter(r => !SKIP.includes(r.label) && !r.exclusive).map(r => `<p>${esc(fmt(r.label, r.values[id]))}</p>`).join('');
    const btn = card.querySelector('button[data-plan]'), price = card.querySelector('.price');
    if (!btn || !price) return;
    card.querySelectorAll('p:not(.tiny)').forEach(p => { if (!p.closest('button') && p.compareDocumentPosition(btn) & Node.DOCUMENT_POSITION_FOLLOWING && price.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING) p.remove(); });

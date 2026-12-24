@@ -977,6 +977,21 @@ def resolve_view_as(handler, c, header):
     return None, None
 
 
+# Features that only the Agency plan gets. status is 'live' once built, else 'coming_soon'. Flip a status here when a feature ships:
+# the Plans page, the locked-feature panel inside Starter/Growth accounts and Admin all read it through plan_matrix().
+AGENCY_ONLY = [
+    ('Team seats and roles', 'Invite teammates with their own logins and roles.', 'coming_soon'),
+    ('White-label reports', 'Your logo and colors on shareable client report links, plus scheduled PDF and email reports.', 'coming_soon'),
+    ('Scheduled recurring scans', 'Daily, weekly or monthly scans with trend lines, run for you.', 'coming_soon'),
+    ('Competitor tracking', 'See which competitors beat your clients at each grid point.', 'coming_soon'),
+    ('Client read-only portal', 'Give each client a login to see only their own rankings.', 'coming_soon'),
+    ('Bulk CSV setup', 'Import many locations and keywords at once.', 'coming_soon'),
+    ('Profile audit and review monitoring', 'Google Business Profile checks, review alerts and AI reply drafts.', 'coming_soon'),
+    ('API access', 'Pull your rankings into your own tools.', 'coming_soon'),
+    ('White-label domain add-on', 'Serve reports from your own domain (about $10 a month, Agency only).', 'coming_soon'),
+]
+
+
 def plan_matrix(srv):
     """Single definition of what each plan includes. Admin, View as and the customer Plans page all read this."""
     rates = getattr(srv, 'CREDITS_PER_POINT', {})
@@ -992,7 +1007,11 @@ def plan_matrix(srv):
         {'label': 'Ranking grids and saved reports', 'values': {k: 'Yes' for k in srv.PLANS}},
         {'label': 'CSV exports and point insights', 'values': {k: 'Yes' for k in srv.PLANS}},
         {'label': 'Affiliate program', 'values': {k: 'Yes' for k in srv.PLANS}},
-    ], 'note': 'Read from the same settings the app enforces, so this table and the customer view cannot disagree. Today plans differ only in price, credits and locations.'}
+    ], 'note': 'Read from the same settings the app enforces, so this table and the customer view cannot disagree. Live plan differences are price, credits and locations. The Agency-only rows are planned features: each shows its real status (Coming soon until built).'}
+    for name, desc, status in AGENCY_ONLY:
+        label = 'Included' if status == 'live' else 'Coming soon'
+        matrix['rows'].append({'label': name, 'exclusive': True, 'plan': 'agency', 'status': status, 'desc': desc,
+                               'values': {k: (label if k == 'agency' else 'Not included') for k in srv.PLANS}})
     return matrix
 
 
