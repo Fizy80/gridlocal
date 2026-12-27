@@ -995,6 +995,7 @@ AGENCY_ONLY = [
     ('Homes-reached density', 'See how many people and homes you reach in the top 3, the densest areas you are missing, and a better place to centre your grid.', 'live'),
     ('Review-velocity monitor', 'Track review gains for you and your rivals between scans and flag unnaturally fast spikes.', 'live'),
     ('Prospecting map', 'Find weak or unclaimed listings for any trade around a saved location, with pitch points, a CSV export and a one-page Prospect Audit. Uses 2 credits per search.', 'live'),
+    ('NAP consistency check', 'Compare a business\'s Google phone, address and hours with its website pages and schema, and flag mismatches. Free.', 'live'),
     ('Competitor tracking', 'See which competitors show up around your clients and whether they are gaining or losing ground between scans.', 'live'),
     ('Client read-only portal', 'Give each client a login to see only their own rankings.', 'coming_soon'),
     ('Bulk CSV setup', 'Import many locations and keywords at once.', 'coming_soon'),

@@ -103,11 +103,27 @@ def cost_of(task):
         return 0.0
 
 
-def _profile(item):
+def _hours(item):
+    try:
+        table = ((item.get('work_hours') or {}).get('work_hours') or {}).get('timetable') or {}
+        out = {}
+        for day, slots in table.items():
+            if slots:
+                o, c = slots[0]['open'], slots[0]['close']
+                out[day[:3]] = '%02d:%02d-%02d:%02d' % (o['hour'], o['minute'], c['hour'], c['minute'])
+            else:
+                out[day[:3]] = 'closed'
+        return out
+    except Exception:
+        return {}
+
+
+def _profile(item, target=False):
     """Listing details that already come back with every Maps result, kept for the top results so agencies can see why a rival outranks them."""
     rating = item.get('rating') if isinstance(item.get('rating'), dict) else {}
     out = {'category': item.get('category'), 'more_categories': (item.get('additional_categories') or [])[:4], 'rating': rating.get('value'),
-           'reviews': rating.get('votes_count'), 'photos': item.get('total_photos'), 'claimed': item.get('is_claimed'), 'website': item.get('url')}
+           'reviews': rating.get('votes_count'), 'photos': item.get('total_photos'), 'claimed': item.get('is_claimed'), 'website': item.get('url'), 'phone': item.get('phone'),
+           'hours': _hours(item) if target else None}
     return {k: v for k, v in out.items() if v not in (None, [], '')}
 
 
@@ -126,7 +142,7 @@ def parse_maps(task, result, place_id, profile_top=10):
         competitors.append({'name': item.get('title') or 'Unnamed listing', 'rank': position, 'target': target,
                             'place_id': item.get('place_id'), 'feature_id': item.get('feature_id'),
                             'address': item.get('address'), 'lat': item.get('latitude'), 'lng': item.get('longitude'),
-                            **(_profile(item) if position <= profile_top or target else {})})
+                            **(_profile(item, target) if position <= profile_top or target else {})})
         if target and rank is None:
             rank = position
     return {'rank': rank, 'competitors': competitors, 'cost': cost_of(task), 'status': 'complete', 'depth': 100}

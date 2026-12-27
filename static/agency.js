@@ -17,7 +17,7 @@
  .ag-btns{display:flex;gap:6px;flex-wrap:wrap}.ag-btns button,.ag-btns a{font-size:12px;padding:4px 9px}
  @media print{body>*:not(#ag-audit-wrap){display:none!important}#ag-audit-wrap{position:static!important;background:#fff!important;padding:0!important}.noprint{display:none!important}}@media(max-width:640px){.ag-brand{grid-template-columns:1fr}}`;
  document.head.append(css);
- let pros = null, rev = null, dens = null, gta = null, gtaIdx = 0, xr = null, revCfg = null, badgeAt = 0, alertsData = null, sched = null, reports = null, loading = false, logo = null, comp = null, compIdx = 0;
+ let napRes = null, pros = null, rev = null, dens = null, gta = null, gtaIdx = 0, xr = null, revCfg = null, badgeAt = 0, alertsData = null, sched = null, reports = null, loading = false, logo = null, comp = null, compIdx = 0;
  const E = s => esc(String(s ?? ''));
  const day = s => s ? new Date(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—';
 
@@ -110,6 +110,14 @@
    <p style="margin-top:18px;color:#5b6068;font-size:13px">${E(b.footer || '')}</p>
    <p class="noprint" style="text-align:right"><button class="primary" id="ag-audit-print">Print / Save as PDF</button> <button class="secondary" id="ag-audit-close">Close</button></p></div></div>`;
  }
+
+ function napHtml() {
+  if (!napRes) return '';
+  if (napRes.error) return `<p class="ag-err">${E(napRes.error)}</p>`;
+  const icon = { match: '✅', mismatch: '⚠️', not_found: '❔', cannot_compare: '➖' }, col = { match: '#1b6b2f', mismatch: '#b3261e', not_found: '#8a5200', cannot_compare: '#5b6068' };
+  return `<p style="margin:8px 0"><b>${napRes.mismatches ? napRes.mismatches + ' mismatch' + (napRes.mismatches === 1 ? '' : 'es') + ' found' : 'No mismatches found'}</b> for ${E(napRes.business)} on ${E(napRes.website)}. Pages read: ${napRes.pages.map(p => E(p.kind)).join(', ')}.</p>
+   <table class="ag-tbl"><tr><th></th><th>Check</th><th>Result</th></tr>${napRes.checks.map(k => `<tr><td>${icon[k.status]}</td><td><b>${E(k.item)}</b></td><td style="color:${col[k.status]}">${E(k.message)}${k.site && k.site.length ? `<br><small>On the site: ${k.site.map(E).join(', ')}</small>` : ''}</td></tr>`).join('')}</table><p class="ag-note">${E(napRes.note)}</p>`;
+ }
  function planHtml() {
   if (!gta) return '<p class="ag-note">Loading…</p>';
   if (gta.error) return `<p class="ag-err">${E(gta.error)}</p>`;
@@ -186,6 +194,9 @@
   <div class="ag-box"><h3>Prospecting map</h3><p class="ag-sub">Find businesses that rank poorly or look neglected, with pitch points for each. One search uses 2 credits (the same as one grid spot) and looks at the top 100 Google Maps results around a saved location; details are returned for the top 40.</p>
    <form id="ag-pform" class="ag-form"><label>Search around<select id="ag-ploc">${biz.map(x => `<option value="${E(x.id)}">${E(x.name)}</option>`).join('')}</select></label><label>Niche<input id="ag-pniche" type="text" maxlength="80" placeholder="e.g. roofing contractor" required></label><button class="primary" type="submit">Find prospects (2 credits)</button></form>
    <p class="ag-err" id="ag-perr"></p><div id="ag-pros">${prosHtml()}</div></div>
+  <div class="ag-box"><h3>NAP consistency check <span class="ag-tag">Free, no credits</span></h3><p class="ag-sub">Mismatched name, address or phone between a Google profile and its website quietly hurts rankings. This reads the website's home and contact pages and compares them with the Google profile details saved from your scans.</p>
+   <form id="ag-nform" class="ag-form"><label>Location<select id="ag-nloc">${biz.map(x => `<option value="${E(x.id)}">${E(x.name)}</option>`).join('')}</select></label><label>Website (optional if known)<input id="ag-nsite" type="text" placeholder="https://example.com"></label>
+   <label>Google phone (optional)<input id="ag-nphone" type="text" placeholder="(416) 555-0100"></label><button class="primary" type="submit">Check consistency</button></form><p class="ag-err" id="ag-nerr"></p><div id="ag-nap">${napHtml()}</div></div>
   <div class="ag-box"><h3>Grid-to-Action <span class="ag-tag">Free, no credits</span></h3><p class="ag-sub">Turn the red and yellow spots into things to fix. Pick a scan series, click any spot to see why the leaders beat you there, then work through the area plan.</p>
    <label style="font-weight:600;font-size:12.5px">Scan series<select id="ag-gcombo" style="margin-left:6px;padding:6px 8px">${reports.combos.map((x, i) => `<option value="${i}"${i === gtaIdx ? ' selected' : ''}>${E(x.business_name)} · ${E(x.keyword)} · ${E(sched.platforms[x.platform] || x.platform)}</option>`).join('') || '<option value="">Run a scan first</option>'}</select></label>
    <div id="ag-gta">${gtaHtml()}</div></div>`;
@@ -211,6 +222,11 @@
    } else if (id === 'ag-bform') {
     const payload = { name: document.getElementById('ag-bname').value, color: document.getElementById('ag-bcolor').value, footer: document.getElementById('ag-bfoot').value, logo: logo === null ? (reports.brand.logo || '') : logo };
     await api('agency/brand', payload); logo = null; toast('Branding saved.'); await reload();
+   } else if (id === 'ag-nform') {
+    const btn = e.target.querySelector('button'); btn.disabled = true; btn.textContent = 'Checking…'; document.getElementById('ag-nerr').textContent = '';
+    try { napRes = await api('agency/nap', { business_id: document.getElementById('ag-nloc').value, website: document.getElementById('ag-nsite').value, phone: document.getElementById('ag-nphone').value }); document.getElementById('ag-nap').innerHTML = napHtml(); }
+    finally { btn.disabled = false; btn.textContent = 'Check consistency'; }
+    return;
    } else if (id === 'ag-pform') {
     const btn = e.target.querySelector('button'); btn.disabled = true; btn.textContent = 'Searching…'; document.getElementById('ag-perr').textContent = '';
     try { pros = await api('agency/prospects', { business_id: document.getElementById('ag-ploc').value, niche: document.getElementById('ag-pniche').value }); document.getElementById('ag-pros').innerHTML = prosHtml(); }
@@ -227,7 +243,7 @@
     try { await navigator.clipboard.writeText(location.origin + '/report/' + r.token); toast('Link created and copied.'); } catch (_) { toast('Link created.'); }
     await reload();
    }
-  } catch (x) { const el = document.getElementById(id === 'ag-pform' ? 'ag-perr' : id === 'ag-sform' ? 'ag-err' : id === 'ag-bform' ? 'ag-berr' : id === 'ag-revform' ? 'ag-rverr' : 'ag-rerr'); if (el) el.textContent = x.message; }
+  } catch (x) { const el = document.getElementById(id === 'ag-nform' ? 'ag-nerr' : id === 'ag-pform' ? 'ag-perr' : id === 'ag-sform' ? 'ag-err' : id === 'ag-bform' ? 'ag-berr' : id === 'ag-revform' ? 'ag-rverr' : 'ag-rerr'); if (el) el.textContent = x.message; }
  });
  section.addEventListener('change', e => {
   if (e.target.id === 'ag-gcombo') { gtaIdx = +e.target.value; gta = xr = null; document.getElementById('ag-gta').innerHTML = gtaHtml(); loadGta(); return; }
@@ -274,5 +290,5 @@
   if (have && !ok) have.remove();
   if (nav && ok && Date.now() - badgeAt > 120000) { badgeAt = Date.now(); api('agency/alerts').then(r => { const n = document.getElementById('nav-agency'); if (n) n.querySelector('span').textContent = r.alerts.length ? `Agency (${r.alerts.length})` : 'Agency'; }).catch(() => {}); }
  }, 1000);
- new MutationObserver(() => { if (!section.hidden) { sched = reports = comp = alertsData = gta = xr = revCfg = dens = rev = pros = null; draw(); load(); } }).observe(section, { attributes: true, attributeFilter: ['hidden'] });
+ new MutationObserver(() => { if (!section.hidden) { sched = reports = comp = alertsData = gta = xr = revCfg = dens = rev = pros = napRes = null; draw(); load(); } }).observe(section, { attributes: true, attributeFilter: ['hidden'] });
 })();

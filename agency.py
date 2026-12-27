@@ -15,6 +15,7 @@ import secrets
 import time
 
 import density
+import nap
 import extras
 import provider
 import verification
@@ -799,6 +800,45 @@ def prospects(handler, c, account, data):
                             'note': 'Details such as claimed status, reviews and website are only returned for the top 40 listings.' if live else 'Sample listings: real prospecting needs real scans, which open to customers later.'})
 
 
+def nap_check(handler, c, account, data):
+    srv = _srv(handler)
+    aid = account['id']
+    b = c.execute('SELECT * FROM businesses WHERE id=? AND account_id=?', (data.get('business_id'), aid)).fetchone()
+    if not b:
+        return handler.respond({'error': 'Location not found.'}, 404)
+    day = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d')
+    ukey = f'napuse:{aid}:{day}'
+    used = (_get(c, ukey) or {}).get('n', 0)
+    if used >= 30 and not srv.is_admin(account['email']):
+        return handler.respond({'error': 'You have run 30 website checks today. Try again tomorrow.'}, 429)
+    gbp = {'name': b['name'], 'address': b['address'], 'phone': None, 'hours': None, 'website': None}
+    for r in c.execute("SELECT results FROM scans WHERE account_id=? AND business_id=? AND status IN ('complete','partial') ORDER BY created DESC LIMIT 15", (aid, b['id'])).fetchall():
+        hit = next((x for p in json.loads(r['results']) for x in (p.get('competitors') or []) if x.get('target') and (x.get('phone') or x.get('website') or x.get('hours'))), None)
+        if hit:
+            gbp.update({k: hit.get(k) or gbp[k] for k in ('phone', 'hours', 'website')})
+            gbp['address'] = hit.get('address') or gbp['address']
+            break
+    for k in ('phone', 'address'):
+        v = data.get(k)
+        if isinstance(v, str) and v.strip():
+            gbp[k] = v.strip()[:200]
+    site = data.get('website') if isinstance(data.get('website'), str) and data.get('website').strip() else gbp['website']
+    if not site:
+        return handler.respond({'error': 'Enter the business website address to check. None is saved from its Google profile yet.', 'need_website': True}, 400)
+    site = site.strip()
+    if not re.match(r'^https?://', site, re.I):
+        site = 'https://' + site
+    try:
+        res = nap.check(site, gbp)
+    except nap.FetchError as e:
+        return handler.respond({'error': str(e)}, 400)
+    _put(c, ukey, {'n': used + 1})
+    c.commit()
+    bad = sum(1 for x in res['checks'] if x['status'] == 'mismatch')
+    return handler.respond({'business': b['name'], 'website': site, 'gbp': {'phone': gbp['phone'], 'address': gbp['address'], 'has_hours': bool(gbp['hours'])}, 'pages': res['pages'], 'checks': res['checks'], 'mismatches': bad,
+                            'sample': False, 'note': 'Free: no credits used. Only the home page and a contact page are read, so details that only appear elsewhere or in images may be missed.'})
+
+
 # ---------------------------------------------------------------- routing (called from extras.handle_get / handle_post)
 
 def handle_get(handler, c, account, path):
@@ -835,7 +875,7 @@ def handle_post(handler, c, account, aid, path, data):
         return True
     routes = {'/api/agency/schedules': create_schedule, '/api/agency/schedules/update': update_schedule, '/api/agency/schedules/run': run_now,
               '/api/agency/brand': save_brand, '/api/agency/reports': create_report, '/api/agency/reports/revoke': revoke_report,
-              '/api/agency/revenue': revenue_save, '/api/agency/prospects': prospects, '/api/agency/alerts/mute': lambda h, c, a, d: mute(h, c, a, d, True), '/api/agency/alerts/unmute': lambda h, c, a, d: mute(h, c, a, d, False)}
+              '/api/agency/revenue': revenue_save, '/api/agency/prospects': prospects, '/api/agency/nap': nap_check, '/api/agency/alerts/mute': lambda h, c, a, d: mute(h, c, a, d, True), '/api/agency/alerts/unmute': lambda h, c, a, d: mute(h, c, a, d, False)}
     fn = routes.get(path)
     if not fn:
         return None
