@@ -899,6 +899,109 @@ def prospect_nap(handler, c, account, data):
     return handler.respond({'checks': [{k: x[k] for k in ('item', 'status', 'message')} for x in res['checks'] if x['status'] != 'cannot_compare'], 'pages': res['pages']})
 
 
+# ---------------------------------------------------------------- Google Search Console (free, read-only, dormant until configured)
+
+def _gsc_guard(handler):
+    import google_gsc
+    if not google_gsc.configured():
+        handler.respond({'configured': False, 'error': 'Search Console is not switched on yet.'}, 503)
+        return None
+    return google_gsc
+
+
+def _gsc_site(c, aid, bid):
+    row = c.execute('SELECT results FROM serp_cache WHERE key=?', (f'gscsite:{aid}:{bid}',)).fetchone()
+    try:
+        return json.loads(row['results']).get('site') if row else None
+    except Exception:
+        return None
+
+
+def gsc_status(handler, c, account, qs):
+    import google_gsc
+    aid = account['id']
+    if not google_gsc.configured():
+        return handler.respond({'configured': False, 'connected': False})
+    connected = bool(google_gsc._get(c, 'gscconn:' + aid))
+    out = {'configured': True, 'connected': connected, 'site': None, 'sites': []}
+    bid = (qs.get('business_id') or [''])[0]
+    if bid:
+        out['site'] = _gsc_site(c, aid, bid)
+    if connected:
+        try:
+            out['sites'] = google_gsc.sites(c, aid)
+        except google_gsc.GscError as e:
+            out['error'] = str(e)
+    handler.respond(out)
+
+
+def gsc_connect(handler, c, account, data):
+    g = _gsc_guard(handler)
+    if g:
+        handler.respond({'url': g.begin(c, account['id'])})
+
+
+def gsc_disconnect(handler, c, account, data):
+    import google_gsc
+    google_gsc.disconnect(c, account['id'])
+    for r in c.execute('SELECT key FROM serp_cache WHERE key LIKE ?', (f"gscsite:{account['id']}:%",)).fetchall():
+        c.execute('DELETE FROM serp_cache WHERE key=?', (r['key'],))
+    c.commit()
+    handler.respond({'ok': True})
+
+
+def gsc_pick_site(handler, c, account, data):
+    g = _gsc_guard(handler)
+    if not g:
+        return
+    srv = _srv(handler)
+    b = c.execute('SELECT * FROM businesses WHERE id=? AND account_id=?', (data.get('business_id'), account['id'])).fetchone()
+    if not b:
+        return handler.respond({'error': 'Location not found.'}, 404)
+    site = str(data.get('site') or '')
+    try:
+        if site not in [s['site'] for s in g.sites(c, account['id'])]:
+            return handler.respond({'error': 'That site is not in your Search Console.'}, 400)
+    except g.GscError as e:
+        return handler.respond({'error': str(e)}, 502)
+    g._put(c, f"gscsite:{account['id']}:{b['id']}", {'site': site})
+    c.commit()
+    handler.respond({'ok': True, 'site': site})
+
+
+def gsc_ideas(handler, c, account, qs):
+    g = _gsc_guard(handler)
+    if not g:
+        return
+    aid = account['id']
+    bid = (qs.get('business_id') or [''])[0]
+    site = _gsc_site(c, aid, bid)
+    if not site:
+        return handler.respond({'error': 'Pick the Search Console site for this location first.'}, 400)
+    have = [r['keyword'] for r in c.execute('SELECT DISTINCT keyword FROM scans WHERE account_id=? AND business_id=?', (aid, bid)).fetchall()]
+    try:
+        handler.respond({'site': site, 'ideas': g.keyword_ideas(c, aid, site, have)})
+    except g.GscError as e:
+        handler.respond({'error': str(e)}, 502)
+
+
+def gsc_pages(handler, c, account, qs):
+    """Check whether pages about the given areas are getting seen on Google (feeds the radius-expansion plan)."""
+    g = _gsc_guard(handler)
+    if not g:
+        return
+    aid = account['id']
+    bid = (qs.get('business_id') or [''])[0]
+    site = _gsc_site(c, aid, bid)
+    if not site:
+        return handler.respond({'error': 'Pick the Search Console site for this location first.'}, 400)
+    areas = [a for a in (qs.get('area') or [''])[0].split(',') if a.strip()][:6]
+    try:
+        handler.respond({'site': site, 'area': areas, 'pages': g.pages_for_area(c, aid, site, [w for a in areas for w in a.replace('-', ' ').split()])})
+    except g.GscError as e:
+        handler.respond({'error': str(e)}, 502)
+
+
 # ---------------------------------------------------------------- routing (called from extras.handle_get / handle_post)
 
 def handle_get(handler, c, account, path):
@@ -919,6 +1022,9 @@ def handle_get(handler, c, account, path):
     elif path in ('/api/agency/xray', '/api/agency/radius-plan', '/api/agency/revenue', '/api/agency/density', '/api/agency/reviews'):
         from urllib.parse import parse_qs, urlparse
         {'/api/agency/xray': xray, '/api/agency/radius-plan': radius_plan, '/api/agency/revenue': revenue_get, '/api/agency/density': density_view, '/api/agency/reviews': review_velocity}[path](handler, c, account, parse_qs(urlparse(handler.path).query))
+    elif path in ('/api/agency/gsc', '/api/agency/gsc/ideas', '/api/agency/gsc/pages'):
+        from urllib.parse import parse_qs, urlparse
+        {'/api/agency/gsc': gsc_status, '/api/agency/gsc/ideas': gsc_ideas, '/api/agency/gsc/pages': gsc_pages}[path](handler, c, account, parse_qs(urlparse(handler.path).query))
     elif path == '/api/agency/competitors':
         competitors(handler, c, account, __import__('urllib.parse', fromlist=['x']).parse_qs(__import__('urllib.parse', fromlist=['x']).urlparse(handler.path).query))
     else:
@@ -935,7 +1041,7 @@ def handle_post(handler, c, account, aid, path, data):
         return True
     routes = {'/api/agency/schedules': create_schedule, '/api/agency/schedules/update': update_schedule, '/api/agency/schedules/run': run_now,
               '/api/agency/brand': save_brand, '/api/agency/reports': create_report, '/api/agency/reports/revoke': revoke_report,
-              '/api/agency/revenue': revenue_save, '/api/agency/prospects': prospects, '/api/agency/nap': nap_check, '/api/agency/prospect-nap': prospect_nap, '/api/agency/alerts/mute': lambda h, c, a, d: mute(h, c, a, d, True), '/api/agency/alerts/unmute': lambda h, c, a, d: mute(h, c, a, d, False)}
+              '/api/agency/revenue': revenue_save, '/api/agency/prospects': prospects, '/api/agency/nap': nap_check, '/api/agency/gsc/connect': gsc_connect, '/api/agency/gsc/disconnect': gsc_disconnect, '/api/agency/gsc/site': gsc_pick_site, '/api/agency/prospect-nap': prospect_nap, '/api/agency/alerts/mute': lambda h, c, a, d: mute(h, c, a, d, True), '/api/agency/alerts/unmute': lambda h, c, a, d: mute(h, c, a, d, False)}
     fn = routes.get(path)
     if not fn:
         return None

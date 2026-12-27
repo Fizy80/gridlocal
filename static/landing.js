@@ -84,7 +84,7 @@
   <details><summary>Which platforms can I scan?</summary><p>Google Maps, Apple Maps, Google AI Mode and Google AI Overviews. ChatGPT and Gemini are coming soon.</p></details>
   <details><summary>How is annual billing priced?</summary><p>Annual plans cost 20% less than paying monthly. Credits are still added every month.</p></details></div></section>
  <section class="lp-wrap"><div class="lp-final"><h2>Know where you stand in every neighborhood</h2><p>Pick a plan and your workspace is ready in a minute.</p><div class="lp-cta" style="justify-content:center"><button class="primary" style="background:var(--orange)" data-lp="start">Choose a plan</button><button class="secondary" data-lp="signin">Sign in</button></div></div></section>
- <footer class="lp-foot"><div class="lp-wrap">© Gridlocal</div></footer>`;
+ <footer class="lp-foot"><div class="lp-wrap">© Gridlocal · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></div></footer>`;
  document.body.prepend(root);
  root.addEventListener('submit', e => { if (e.target.id === 'lp-try-form') { e.preventDefault(); renderTry(); } });
  root.addEventListener('change', e => { if (e.target.id === 'lp-try-size') renderTry(); });

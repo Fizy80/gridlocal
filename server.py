@@ -827,7 +827,7 @@ class Handler(BaseHTTPRequestHandler):
             # Maps JavaScript browser keys are public; restrict them by HTTP referrer.
             return self.respond({'key': os.environ.get('GOOGLE_MAPS_API_KEY', ''), 'map_id': os.environ.get('GOOGLE_MAP_ID', 'DEMO_MAP_ID')})
         if path == '/api/auth-config':
-            return self.respond({'google_client_id': os.environ.get('GOOGLE_CLIENT_ID', ''),
+            return self.respond({'support_email': os.environ.get('SUPPORT_EMAIL', ''), 'google_client_id': os.environ.get('GOOGLE_CLIENT_ID', ''),
                                  'plans': PLANS, 'credit_rates': CREDITS_PER_POINT, 'real_scans': customer_live_open(),
                                  'platforms': {k: {'name': v['name'], 'live': v['live']} for k, v in PLATFORMS.items()}})
         if path == '/verify':
@@ -837,6 +837,18 @@ class Handler(BaseHTTPRequestHandler):
                 c.commit()
             self.send_response(302)
             self.send_header('Location', '/?verified=' + ('1' if ok else '0'))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            return
+        if path == '/oauth/google/callback':
+            import google_gsc
+            q = parse_qs(urlparse(self.path).query)
+            ok = False
+            if google_gsc.configured() and not q.get('error'):
+                with connect() as c:
+                    ok = google_gsc.finish(c, (q.get('code') or [''])[0], (q.get('state') or [''])[0])
+            self.send_response(302)
+            self.send_header('Location', '/?gsc=' + ('1' if ok else '0'))
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             return
@@ -854,6 +866,8 @@ class Handler(BaseHTTPRequestHandler):
                 return agency.public_report(self, c, path.rsplit('/', 1)[-1])
         if path.startswith('/report/'):
             path = '/report.html'
+        if path in ('/privacy', '/terms'):
+            path += '.html'
         if path.startswith('/r/'):
             with connect() as c:
                 if extras.referral_redirect(self, c, path):
