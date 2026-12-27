@@ -23,7 +23,7 @@
  async function load() {
   try { st = await api('agency/gsc?business_id=' + encodeURIComponent(bid())); } catch (e) { st = null; return remove(); }
   if (!st.configured) return remove();
-  draw();
+  draw(); decorate();
  }
  function remove() { const c = card(); if (c) c.remove(); }
  function mount() {
@@ -32,16 +32,30 @@
   d.innerHTML = '<h3>Google Search Console</h3><p class="ag-sub" style="margin-top:0">Free, no credits.</p><div class="gsc-body"></div>';
   section.appendChild(d); ideas = null; load();
  }
- new MutationObserver(mount).observe(section, { childList: true, attributes: true, attributeFilter: ['hidden'] });
+ function decorate() {
+  if (!st || !st.site) return;
+  document.querySelectorAll('#ag-plan > div:not([data-gscp])').forEach(d => {
+   const b = d.querySelector('b'); if (!b) return; d.dataset.gscp = '1';
+   const w = document.createElement('div'); w.style.marginTop = '8px';
+   w.innerHTML = `<button class="ghost" type="button" data-gsc-page="${esc(b.textContent)}">Check this page on Google</button><div class="gsc-pg ag-sub"></div>`;
+   d.appendChild(w);
+  });
+ }
+ new MutationObserver(() => { mount(); decorate(); }).observe(section, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
  section.addEventListener('change', async e => {
   if (e.target.id !== 'gsc-site' || !e.target.value) return;
-  try { await api('agency/gsc/site', { business_id: bid(), site: e.target.value }); st.site = e.target.value; ideas = null; draw(); } catch (x) { toast(x.message); }
+  try { await api('agency/gsc/site', { business_id: bid(), site: e.target.value }); st.site = e.target.value; ideas = null; draw(); decorate(); } catch (x) { toast(x.message); }
  });
  section.addEventListener('click', async e => {
-  const b = e.target.closest('[data-gsc],[data-gsc-use]'); if (!b || busy) return;
+  const b = e.target.closest('[data-gsc],[data-gsc-use],[data-gsc-page]'); if (!b || busy) return;
   busy = true;
   try {
-   if (b.dataset.gscUse) { const k = ideas.ideas[+b.dataset.gscUse].keyword, f = document.getElementById('keyword'); if (f) { f.value = k; f.dispatchEvent(new Event('input', { bubbles: true })); } toast('Keyword added to the scan form: ' + k); }
+   if (b.dataset.gscPage) {
+    const out = b.parentElement.querySelector('.gsc-pg'); out.textContent = 'Checking…';
+    const r = await api('agency/gsc/pages?business_id=' + encodeURIComponent(bid()) + '&area=' + encodeURIComponent(b.dataset.gscPage)).catch(x => ({ error: x.message }));
+    out.innerHTML = r.error ? esc(r.error) : (r.pages.length ? r.pages.map(p => `<div><a href="${esc(p.page)}" target="_blank" rel="noopener">${esc(p.page)}</a>: ${p.impressions} views on Google, ${p.clicks} clicks, average position ${p.position}${p.top_query ? ` (top search: ${esc(p.top_query)})` : ''}${p.position > 10 ? '. Not on page 1 yet: strengthen this page.' : ''}</div>`).join('') : 'No page for this area has appeared in Google results in the last 28 days. It may be missing, not indexed, or too thin: create or improve it first.');
+   }
+   else if (b.dataset.gscUse) { const k = ideas.ideas[+b.dataset.gscUse].keyword, f = document.getElementById('keyword'); if (f) { f.value = k; f.dispatchEvent(new Event('input', { bubbles: true })); } toast('Keyword added to the scan form: ' + k); }
    else if (b.dataset.gsc === 'connect') { const r = await api('agency/gsc/connect', {}); location.href = r.url; }
    else if (b.dataset.gsc === 'disconnect') { if (!confirm('Disconnect Google? Saved site choices are removed.')) return; await api('agency/gsc/disconnect', {}); await load(); }
    else if (b.dataset.gsc === 'ideas') { b.disabled = true; ideas = await api('agency/gsc/ideas?business_id=' + encodeURIComponent(bid())).catch(x => ({ error: x.message })); draw(); }
