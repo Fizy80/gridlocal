@@ -106,9 +106,9 @@
    ${pros.sample ? '<p style="background:#fff4e0;padding:8px 12px;border-radius:8px;font-size:13px">Sample data: for illustration only.</p>' : ''}
    <table class="ag-tbl"><tr><th>Google rank</th><th>Rating</th><th>Reviews</th><th>Main category</th><th>Website linked</th><th>Profile claimed</th></tr><tr><td>#${x.rank ?? '–'}</td><td>${x.rating ?? '–'}</td><td>${x.reviews ?? '–'}</td><td>${E(x.category || '–')}</td><td>${x.website ? 'Yes' : 'No'}</td><td>${x.claimed === false ? 'No' : x.claimed ? 'Yes' : 'Unknown'}</td></tr></table>
    <h3 style="margin:16px 0 4px">What we found</h3><ul style="margin:0 0 0 18px">${x.why.map(w => `<li>${E(w)}</li>`).join('')}</ul>
-   <h3 style="margin:16px 0 4px">What we would do first</h3><ol style="margin:0 0 0 18px"><li>Claim and complete the Google Business Profile: categories, services, hours, photos.</li><li>Build a page for each area and service, linked from the profile.</li><li>Start a steady review routine and reply to every review.</li></ol>
+   <div id="ag-audit-nap" class="noprint"></div><h3 style="margin:16px 0 4px">What we would do first</h3><ol style="margin:0 0 0 18px"><li>Claim and complete the Google Business Profile: categories, services, hours, photos.</li><li>Build a page for each area and service, linked from the profile.</li><li>Start a steady review routine and reply to every review.</li></ol>
    <p style="margin-top:18px;color:#5b6068;font-size:13px">${E(b.footer || '')}</p>
-   <p class="noprint" style="text-align:right"><button class="primary" id="ag-audit-print">Print / Save as PDF</button> <button class="secondary" id="ag-audit-close">Close</button></p></div></div>`;
+   <p class="noprint" style="text-align:right"><button class="secondary" id="ag-audit-nap-btn" data-i="${pros.prospects.indexOf(x)}">Add website consistency check</button> <button class="primary" id="ag-audit-print">Print / Save as PDF</button> <button class="secondary" id="ag-audit-close">Close</button></p></div></div>`;
  }
 
  function napHtml() {
@@ -153,8 +153,9 @@
   if (!alertsData) return '';
   const rows = alertsData.alerts, muted = alertsData.muted || [];
   const mutedList = muted.length ? `<details style="margin-top:10px"><summary class="ag-note">Muted alerts (${muted.length})</summary><table class="ag-tbl">${muted.map(m => `<tr><td>${E(m.business_name)}</td><td>${m.competitor ? E(m.competitor) : '<i>all competitors</i>'}</td><td class="ag-btns"><button class="secondary" data-unmute="${E(m.business_id)}" data-comp="${E(m.competitor ?? '')}" data-all="${m.competitor ? '' : '1'}">Unmute</button></td></tr>`).join('')}</table></details>` : '';
-  if (!rows.length) return `<div class="ag-box"><h3>Competitor alerts</h3><p class="ag-note">No rival has overtaken a client since the last scans. You will see it here when one does.</p>${mutedList}</div>`;
-  return `<div class="ag-box" style="border-color:#f0b4a8"><h3>Competitor alerts <span class="ag-tag">Free</span> <span class="ag-tag off">${rows.length}</span></h3><p class="ag-sub">Rivals that now rank above your client in spots where your client was ahead at the previous scan.</p>
+  const napBox = (alertsData.nap_alerts || []).length ? `<div class="ag-box" style="border-color:#f0b4a8"><h3>Profile consistency alerts <span class="ag-tag">Free</span></h3><p class="ag-sub">New mismatches between a Google profile and its website, found by the automatic check after the latest scan.</p><ul style="margin:0 0 0 18px;font-size:13.5px">${alertsData.nap_alerts.map(n => `<li><b>${E(n.business_name)}</b>: new mismatch in ${n.items.map(E).join(', ')} <small>(${day(n.checked)}, ${E(n.website || '')})</small></li>`).join('')}</ul></div>` : '';
+  if (!rows.length) return napBox + `<div class="ag-box"><h3>Competitor alerts</h3><p class="ag-note">No rival has overtaken a client since the last scans. You will see it here when one does.</p>${mutedList}</div>`;
+  return napBox + `<div class="ag-box" style="border-color:#f0b4a8"><h3>Competitor alerts <span class="ag-tag">Free</span> <span class="ag-tag off">${rows.length}</span></h3><p class="ag-sub">Rivals that now rank above your client in spots where your client was ahead at the previous scan.</p>
    <table class="ag-tbl"><tr><th>Client and keyword</th><th>Competitor</th><th>Spots lost</th><th>Latest scan</th><th></th></tr>${rows.map(x => `<tr><td><b>${E(x.business_name)}</b><br>${E(x.keyword)}</td><td>${E(x.competitor)}</td><td><b style="color:#b3261e">${x.spots}</b></td><td>${day(x.on)}${x.sample ? ' <small>(sample)</small>' : ''}</td>
    <td class="ag-btns"><button class="secondary" data-mute="${E(x.business_id)}" data-comp="${E(x.competitor)}">Mute competitor</button><button class="secondary" data-mute="${E(x.business_id)}" data-all="1">Mute client</button></td></tr>`).join('')}</table>
    <p class="ag-note">Email alerts will follow once email sending is set up.</p>${mutedList}</div>`;
@@ -196,7 +197,7 @@
    <p class="ag-err" id="ag-perr"></p><div id="ag-pros">${prosHtml()}</div></div>
   <div class="ag-box"><h3>NAP consistency check <span class="ag-tag">Free, no credits</span></h3><p class="ag-sub">Mismatched name, address or phone between a Google profile and its website quietly hurts rankings. This reads the website's home and contact pages and compares them with the Google profile details saved from your scans.</p>
    <form id="ag-nform" class="ag-form"><label>Location<select id="ag-nloc">${biz.map(x => `<option value="${E(x.id)}">${E(x.name)}</option>`).join('')}</select></label><label>Website (optional if known)<input id="ag-nsite" type="text" placeholder="https://example.com"></label>
-   <label>Google phone (optional)<input id="ag-nphone" type="text" placeholder="(416) 555-0100"></label><button class="primary" type="submit">Check consistency</button></form><p class="ag-err" id="ag-nerr"></p><div id="ag-nap">${napHtml()}</div></div>
+   <label>Google phone (optional)<input id="ag-nphone" type="text" placeholder="(416) 555-0100"></label><label style="font-weight:500"><input type="checkbox" id="ag-nshare" checked> Show on client report</label><button class="primary" type="submit">Check consistency</button></form><p class="ag-err" id="ag-nerr"></p><div id="ag-nap">${napHtml()}</div></div>
   <div class="ag-box"><h3>Grid-to-Action <span class="ag-tag">Free, no credits</span></h3><p class="ag-sub">Turn the red and yellow spots into things to fix. Pick a scan series, click any spot to see why the leaders beat you there, then work through the area plan.</p>
    <label style="font-weight:600;font-size:12.5px">Scan series<select id="ag-gcombo" style="margin-left:6px;padding:6px 8px">${reports.combos.map((x, i) => `<option value="${i}"${i === gtaIdx ? ' selected' : ''}>${E(x.business_name)} · ${E(x.keyword)} · ${E(sched.platforms[x.platform] || x.platform)}</option>`).join('') || '<option value="">Run a scan first</option>'}</select></label>
    <div id="ag-gta">${gtaHtml()}</div></div>`;
@@ -224,7 +225,7 @@
     await api('agency/brand', payload); logo = null; toast('Branding saved.'); await reload();
    } else if (id === 'ag-nform') {
     const btn = e.target.querySelector('button'); btn.disabled = true; btn.textContent = 'Checking…'; document.getElementById('ag-nerr').textContent = '';
-    try { napRes = await api('agency/nap', { business_id: document.getElementById('ag-nloc').value, website: document.getElementById('ag-nsite').value, phone: document.getElementById('ag-nphone').value }); document.getElementById('ag-nap').innerHTML = napHtml(); }
+    try { napRes = await api('agency/nap', { business_id: document.getElementById('ag-nloc').value, website: document.getElementById('ag-nsite').value, phone: document.getElementById('ag-nphone').value, share: document.getElementById('ag-nshare').checked }); document.getElementById('ag-nap').innerHTML = napHtml(); }
     finally { btn.disabled = false; btn.textContent = 'Check consistency'; }
     return;
    } else if (id === 'ag-pform') {
@@ -261,6 +262,12 @@
   if (t.id === 'ag-logo-clear') { logo = ''; const p = document.getElementById('ag-logo-prev'); p.hidden = true; return; }
   const au = t.closest('[data-audit]');
   if (au) { document.body.insertAdjacentHTML('beforeend', auditHtml(pros.prospects[+au.dataset.audit])); return; }
+  if (t.id === 'ag-audit-nap-btn') {
+   const x = pros.prospects[+t.dataset.i]; t.disabled = true; t.textContent = 'Checking…'; const box = document.getElementById('ag-audit-nap');
+   try { const r = await api('agency/prospect-nap', { website: x.website, name: x.name, address: x.address, phone: x.phone });
+    box.classList.remove('noprint'); box.innerHTML = `<h3 style="margin:16px 0 4px">Website consistency</h3><ul style="margin:0 0 0 18px">${r.checks.map(k => `<li>${k.status === 'match' ? '✅' : k.status === 'mismatch' ? '⚠️' : '❔'} <b>${E(k.item)}</b>: ${E(k.message)}</li>`).join('')}</ul>`; t.remove(); }
+   catch (er) { box.innerHTML = `<p class="ag-err">${E(er.message)}</p>`; t.disabled = false; t.textContent = 'Add website consistency check'; }
+   return; }
   if (t.id === 'ag-audit-close') { document.getElementById('ag-audit-wrap').remove(); return; }
   if (t.id === 'ag-audit-print') { window.print(); return; }
   if (t.id === 'ag-pros-csv') { const qv = v => '"' + String(v ?? '').replace(/"/g, '""') + '"'; const lines = ['Business,Address,Rank,Rating,Reviews,Category,Website,Claimed,Pitch points'].concat(pros.prospects.map(x => [x.name, x.address, x.rank, x.rating, x.reviews, x.category, x.website ? 'yes' : 'no', x.claimed === false ? 'no' : x.claimed ? 'yes' : '', x.why.join(' ')].map(qv).join(','))); const el = document.createElement('a'); el.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' })); el.download = 'prospects-' + pros.niche.replace(/[^\w]+/g, '-').toLowerCase() + '.csv'; el.click(); URL.revokeObjectURL(el.href); return; }

@@ -52,6 +52,12 @@
   return `<div class="card" style="border-left:6px solid var(--brand)"><b>Homes reached</b><p style="margin:8px 0 0;font-size:18px">You show in the top 3 for about <b>${n(x.homes_top3)}</b> of <b>${n(x.homes)}</b> homes in this area (<b>${x.pct_top3 ?? 0}%</b> of the ${n(x.people)} people)${demo ? ' <small>(sample rankings)</small>' : ''}.</p>${trend}
    <p style="margin:8px 0 0;font-size:12.5px;color:#5b6068">Population from WorldPop 100 m estimates (2025). Homes are estimated as people divided by 2.5.</p></div>`;
  }
+ function napCard() {
+  const n = d.nap; if (!n || !n.checks.length) return '';
+  const bad = n.checks.filter(c => c.status === 'mismatch'), icon = { match: '✅', mismatch: '⚠️', not_found: '❔' };
+  return `<div class="card" style="border-left:6px solid ${bad.length ? '#d9503f' : '#2e9e57'}"><b>Profile consistency</b> <small>(checked ${new Date(n.checked).toLocaleDateString()})</small><p style="margin:6px 0 0;font-size:14px">${bad.length ? `${bad.length} detail${bad.length === 1 ? '' : 's'} on the website differ${bad.length === 1 ? 's' : ''} from the Google profile. Fixing these helps rankings.` : 'The Google profile and the website show the same details.'}</p>
+   <ul style="margin:8px 0 0 18px;font-size:13.5px">${n.checks.map(c => `<li>${icon[c.status] || ''} ${esc(c.item)}: ${esc(c.message)}</li>`).join('')}</ul></div>`;
+ }
  function meterCard() {
   const m = d.meter; if (!m) return '';
   const money = n => '$' + n.toLocaleString();
@@ -72,6 +78,7 @@
  app.innerHTML = `${head}<h1>${esc(d.business.name)}</h1><p class="sub">${esc(d.business.address)}<br>“${esc(d.keyword)}” on ${esc(d.platform)} · scanned ${new Date(L.created).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}</p>
   ${demo ? '<div class="notice">Sample data: these rankings are illustrative, not real search results.</div>' : ''}
   ${reachCard()}
+  ${napCard()}
   ${meterCard()}
   ${changeCard()}
   <div class="card"><div class="stats"><div><small>Average rank</small><b>${L.avg ?? '–'}</b></div><div><small>Top-3 coverage</small><b>${L.top3 == null ? '–' : L.top3 + '%'}</b></div><div><small>Spots where found</small><b>${L.found}/${L.total}</b></div></div></div>

@@ -172,6 +172,8 @@ def run_schedule(c, srv, account, s, budget):
         row = c.execute('SELECT status, credits FROM scans WHERE id=?', (sid,)).fetchone()
         status = row['status'] if row else 'running'
         mode, credits = 'live', (row['credits'] if row else units)
+        if status in ('complete', 'partial') and budget >= 20:   # the website check can take up to ~25 s, so skip it when time is short
+            auto_nap(c, aid, b)
     else:
         sid = srv.Handler.save_scan(None, c, aid, b, keyword, size, SPACING_KM, (lat, lng), platform=platform)
         c.commit()
@@ -343,6 +345,7 @@ def public_report(handler, c, token):
                    'points': [{'lat': p.get('lat'), 'lng': p.get('lng'), 'rank': p.get('rank'), 'status': p.get('status'), 'mentioned': bool(p.get('mentioned'))} for p in pts]},
         'history': history,
         'meter': (lambda cfg: revenue_meter(pts, cfg, pub_cells) if cfg else None)(_get(c, _revenue_key(aid, r['business_id']))),
+        'nap': (lambda v: {'checked': v['checked'], 'checks': [x for x in v['checks'] if x['status'] != 'cannot_compare']} if v and v.get('share') else None)(_get(c, f'nap:{aid}:{r["business_id"]}')),
         'reach': (density.reach(pts, pub_cells) if pub_cells else None), 'reach_trend': pub_trend,
         'scans': [{'created': r['created'], 'mode': r['mode'], 'size': r['size'], 'points': [{'row': p.get('row'), 'col': p.get('col'), 'lat': p.get('lat'), 'lng': p.get('lng'), 'rank': p.get('rank')} for p in json.loads(r['results'])]} for r in reversed(rows)]})
 
@@ -413,8 +416,14 @@ def alerts(handler, c, account):
                         'spots': len(spots), 'where': spots[:6], 'since': rows[1]['created'], 'on': rows[0]['created'], 'sample': rows[0]['mode'] != 'live'})
     out.sort(key=lambda a: (-a['spots'], a['on']))
     names = {r['id']: r['name'] for r in c.execute('SELECT id, name FROM businesses WHERE account_id=?', (aid,)).fetchall()}
+    nap_alerts = []
+    for row in c.execute('SELECT key FROM serp_cache WHERE key LIKE ?', (f'nap:{aid}:%',)).fetchall():
+        v = _get(c, row['key']) or {}
+        bid = row['key'].split(':', 2)[2]
+        if v.get('new') and bid in names and not any(r['business_id'] == bid and r['competitor'] is None for r in rules):
+            nap_alerts.append({'business_id': bid, 'business_name': names[bid], 'items': v['new'], 'checked': v['checked'], 'website': v.get('website')})
     muted = [{**r, 'business_name': names.get(r['business_id'], '(deleted location)')} for r in rules]
-    return handler.respond({'alerts': out[:30], 'muted': muted})
+    return handler.respond({'alerts': out[:30], 'nap_alerts': nap_alerts, 'muted': muted})
 
 
 def competitors(handler, c, account, query):
@@ -794,10 +803,46 @@ def prospects(handler, c, account, data):
         score, why = _score_prospect(x, niche)
         if score >= 3:
             out.append({'name': x['name'], 'rank': x.get('rank'), 'address': x.get('address'), 'rating': x.get('rating'), 'reviews': x.get('reviews'), 'category': x.get('category'),
-                        'website': x.get('website'), 'claimed': x.get('claimed'), 'score': score, 'why': why})
+                        'website': x.get('website'), 'phone': x.get('phone'), 'claimed': x.get('claimed'), 'score': score, 'why': why})
     out.sort(key=lambda x: (-x['score'], x['rank'] or 999))
     return handler.respond({'niche': niche, 'around': b['name'], 'address': b['address'], 'searched': len(comps), 'prospects': out[:40], 'sample': not live, 'credits_charged': charged,
                             'note': 'Details such as claimed status, reviews and website are only returned for the top 40 listings.' if live else 'Sample listings: real prospecting needs real scans, which open to customers later.'})
+
+
+def _gbp_profile(c, aid, b):
+    gbp = {'name': b['name'], 'address': b['address'], 'phone': None, 'hours': None, 'website': None}
+    for r in c.execute("SELECT results FROM scans WHERE account_id=? AND business_id=? AND status IN ('complete','partial') ORDER BY created DESC LIMIT 15", (aid, b['id'])).fetchall():
+        hit = next((x for p in json.loads(r['results']) for x in (p.get('competitors') or []) if x.get('target') and (x.get('phone') or x.get('website') or x.get('hours'))), None)
+        if hit:
+            gbp.update({k: hit.get(k) or gbp[k] for k in ('phone', 'hours', 'website')})
+            gbp['address'] = hit.get('address') or gbp['address']
+            break
+    return gbp
+
+
+def _nap_store(c, aid, bid, website, res, share=None):
+    key = f'nap:{aid}:{bid}'
+    old = _get(c, key)
+    cur = [x['item'] for x in res['checks'] if x['status'] == 'mismatch']
+    prev = old.get('mismatches') if old else None
+    _put(c, key, {'checked': dt.datetime.now(dt.timezone.utc).isoformat(), 'website': website, 'mismatches': cur, 'new': [x for x in cur if x not in (prev or [])] if prev is not None else [],
+                  'checks': [{k: x[k] for k in ('item', 'status', 'message')} for x in res['checks']], 'share': (old or {}).get('share', True) if share is None else bool(share)})
+
+
+def auto_nap(c, aid, b):
+    """Re-run the website check after a real scan (at most every 6 hours per business). Free; failures are ignored."""
+    old = _get(c, f'nap:{aid}:{b["id"]}')
+    if old and dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(old['checked']) < dt.timedelta(hours=6):
+        return
+    gbp = _gbp_profile(c, aid, b)
+    site = (old or {}).get('website') or gbp['website']
+    if not site:
+        return
+    try:
+        _nap_store(c, aid, b['id'], site, nap.check(site, gbp))
+        c.commit()
+    except nap.FetchError:
+        pass
 
 
 def nap_check(handler, c, account, data):
@@ -811,13 +856,7 @@ def nap_check(handler, c, account, data):
     used = (_get(c, ukey) or {}).get('n', 0)
     if used >= 30 and not srv.is_admin(account['email']):
         return handler.respond({'error': 'You have run 30 website checks today. Try again tomorrow.'}, 429)
-    gbp = {'name': b['name'], 'address': b['address'], 'phone': None, 'hours': None, 'website': None}
-    for r in c.execute("SELECT results FROM scans WHERE account_id=? AND business_id=? AND status IN ('complete','partial') ORDER BY created DESC LIMIT 15", (aid, b['id'])).fetchall():
-        hit = next((x for p in json.loads(r['results']) for x in (p.get('competitors') or []) if x.get('target') and (x.get('phone') or x.get('website') or x.get('hours'))), None)
-        if hit:
-            gbp.update({k: hit.get(k) or gbp[k] for k in ('phone', 'hours', 'website')})
-            gbp['address'] = hit.get('address') or gbp['address']
-            break
+    gbp = _gbp_profile(c, aid, b)
     for k in ('phone', 'address'):
         v = data.get(k)
         if isinstance(v, str) and v.strip():
@@ -833,10 +872,31 @@ def nap_check(handler, c, account, data):
     except nap.FetchError as e:
         return handler.respond({'error': str(e)}, 400)
     _put(c, ukey, {'n': used + 1})
+    _nap_store(c, aid, b['id'], site, res, data.get('share', True))
     c.commit()
     bad = sum(1 for x in res['checks'] if x['status'] == 'mismatch')
     return handler.respond({'business': b['name'], 'website': site, 'gbp': {'phone': gbp['phone'], 'address': gbp['address'], 'has_hours': bool(gbp['hours'])}, 'pages': res['pages'], 'checks': res['checks'], 'mismatches': bad,
                             'sample': False, 'note': 'Free: no credits used. Only the home page and a contact page are read, so details that only appear elsewhere or in images may be missed.'})
+
+
+def prospect_nap(handler, c, account, data):
+    aid = account['id']
+    day = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d')
+    ukey = f'napuse:{aid}:{day}'
+    used = (_get(c, ukey) or {}).get('n', 0)
+    if used >= 30 and not _srv(handler).is_admin(account['email']):
+        return handler.respond({'error': 'You have run 30 website checks today. Try again tomorrow.'}, 429)
+    site = data.get('website')
+    if not isinstance(site, str) or not site.strip():
+        return handler.respond({'error': 'This business has no website to check, which is itself worth raising with them.'}, 400)
+    gbp = {k: (data.get(k) if isinstance(data.get(k), str) else None) for k in ('name', 'address', 'phone')}
+    try:
+        res = nap.check(site.strip(), {**gbp, 'hours': None})
+    except nap.FetchError as e:
+        return handler.respond({'error': str(e)}, 400)
+    _put(c, ukey, {'n': used + 1})
+    c.commit()
+    return handler.respond({'checks': [{k: x[k] for k in ('item', 'status', 'message')} for x in res['checks'] if x['status'] != 'cannot_compare'], 'pages': res['pages']})
 
 
 # ---------------------------------------------------------------- routing (called from extras.handle_get / handle_post)
@@ -875,7 +935,7 @@ def handle_post(handler, c, account, aid, path, data):
         return True
     routes = {'/api/agency/schedules': create_schedule, '/api/agency/schedules/update': update_schedule, '/api/agency/schedules/run': run_now,
               '/api/agency/brand': save_brand, '/api/agency/reports': create_report, '/api/agency/reports/revoke': revoke_report,
-              '/api/agency/revenue': revenue_save, '/api/agency/prospects': prospects, '/api/agency/nap': nap_check, '/api/agency/alerts/mute': lambda h, c, a, d: mute(h, c, a, d, True), '/api/agency/alerts/unmute': lambda h, c, a, d: mute(h, c, a, d, False)}
+              '/api/agency/revenue': revenue_save, '/api/agency/prospects': prospects, '/api/agency/nap': nap_check, '/api/agency/prospect-nap': prospect_nap, '/api/agency/alerts/mute': lambda h, c, a, d: mute(h, c, a, d, True), '/api/agency/alerts/unmute': lambda h, c, a, d: mute(h, c, a, d, False)}
     fn = routes.get(path)
     if not fn:
         return None
