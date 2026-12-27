@@ -17,7 +17,7 @@
  .ag-btns{display:flex;gap:6px;flex-wrap:wrap}.ag-btns button,.ag-btns a{font-size:12px;padding:4px 9px}
  @media(max-width:640px){.ag-brand{grid-template-columns:1fr}}`;
  document.head.append(css);
- let badgeAt = 0, alertsData = null, sched = null, reports = null, loading = false, logo = null, comp = null, compIdx = 0;
+ let gta = null, gtaIdx = 0, xr = null, revCfg = null, badgeAt = 0, alertsData = null, sched = null, reports = null, loading = false, logo = null, comp = null, compIdx = 0;
  const E = s => esc(String(s ?? ''));
  const day = s => s ? new Date(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—';
 
@@ -51,6 +51,47 @@
   const el = document.getElementById('ag-comp'); if (el) el.innerHTML = compHtml();
  }
 
+
+ const rc = r => !r ? '#c9ccd1' : r <= 3 ? '#2e9e57' : r <= 10 ? '#e0a81c' : '#d9503f';
+ const cur = () => reports.combos[gtaIdx];
+ const q = x => `business_id=${encodeURIComponent(x.business_id)}&keyword=${encodeURIComponent(x.keyword)}&platform=${encodeURIComponent(x.platform)}`;
+ function xrayHtml() {
+  if (!xr) return '<p class="ag-note">Click a spot on the grid to see why the top three rank above you there.</p>';
+  if (xr.error) return `<p class="ag-err">${E(xr.error)}</p>`;
+  const cell = (v, f) => v == null ? '<small>n/a</small>' : f ? f(v) : E(v);
+  const rows = [xr.you, ...xr.leaders].map((r, i) => `<tr${i === 0 ? ' style="background:#fff8f0"' : ''}><td><b>${i === 0 ? 'You: ' : '#' + r.rank + ' '}${E(r.name)}</b></td><td>${cell(r.category)}</td><td>${cell(r.rating)}</td><td>${cell(r.reviews, v => v.toLocaleString())}</td><td>${cell(r.photos)}</td><td>${r.keyword_in_name == null ? '<small>n/a</small>' : r.keyword_in_name ? 'Yes' : 'No'}</td><td>${cell(r.site)}</td></tr>`).join('');
+  return `<h4 style="margin:12px 0 4px">Spot ${xr.spot.row + 1},${xr.spot.col + 1}: you rank ${xr.spot.rank || 'nowhere in the results'}</h4>${xr.sample ? '<p class="ag-note">Sample scan: the details below are illustrative.</p>' : ''}
+   <table class="ag-tbl"><tr><th>Listing</th><th>Main category</th><th>Rating</th><th>Reviews</th><th>Photos</th><th>Keyword in name</th><th>Website link goes to</th></tr>${rows}</table>
+   <p style="margin:10px 0 4px"><b>Why #1 is ahead here</b></p><ul style="margin:0 0 0 18px;font-size:13.5px">${xr.gaps.map(g => `<li>${E(g)}</li>`).join('')}</ul>${xr.notes.map(n => `<p class="ag-note">${E(n)}</p>`).join('')}
+   <p class="ag-note">Not measured yet: ${xr.unavailable.map(E).join('; ')}.</p>`;
+ }
+ function planHtml() {
+  if (!gta) return '<p class="ag-note">Loading…</p>';
+  if (gta.error) return `<p class="ag-err">${E(gta.error)}</p>`;
+  if (!gta.plan.length) return '<p class="ag-note">No weak spots on the outer ring. Nice work: nothing to expand into right now.</p>';
+  return `<p class="ag-note">${E(gta.note)}${gta.sample ? ' (Sample scan.)' : ''}</p>${gta.plan.map(g => `<div style="border:1px solid rgba(13,14,15,.12);border-radius:10px;padding:10px 12px;margin:8px 0"><b>${E(g.area)}</b> <span class="ag-tag ${g.priority === 'High' ? 'off' : ''}">${g.priority} priority</span> <small>${g.spots} weak spot${g.spots === 1 ? '' : 's'}${g.not_found ? ', not found in ' + g.not_found : g.worst ? ', worst rank ' + g.worst : ''}</small>
+   <ul style="margin:6px 0 0 18px;font-size:13.5px">${g.tasks.map(t => `<li>${E(t)}</li>`).join('')}</ul></div>`).join('')}<p><button class="secondary" id="ag-plan-copy">Copy checklist</button></p>`;
+ }
+ function revHtml() {
+  const c = revCfg || {};
+  return `<form id="ag-revform" class="ag-form" style="margin-top:6px"><label>Average job value ($)<input id="ag-rv-job" type="text" inputmode="decimal" value="${E(c.job_value ?? '')}" placeholder="12000"></label>
+   <label>Close rate (%)<input id="ag-rv-close" type="text" inputmode="decimal" value="${E(c.close_rate ?? '')}" placeholder="30"></label>
+   <label>Quote requests a month if visible everywhere<input id="ag-rv-leads" type="text" inputmode="decimal" value="${E(c.monthly_leads ?? '')}" placeholder="20"></label>
+   <button class="primary" type="submit">${revCfg ? 'Update meter' : 'Show on client report'}</button>${revCfg ? '<button class="secondary" type="button" id="ag-rv-off">Hide from report</button>' : ''}</form><p class="ag-err" id="ag-rverr"></p>
+   <p class="ag-note">An estimate, not a promise. Spots in the top 3 count as won, ranks 4 to 10 as half won, the rest as missed. Your own numbers go in, so the dollars are only as good as your guesses.</p>`;
+ }
+ function gtaHtml() {
+  const x = cur(); if (!x) return '<p class="ag-note">Run a scan first.</p>';
+  const g = gta && gta.grid ? `<div style="display:grid;grid-template-columns:repeat(${gta.grid.size},44px);gap:4px;margin:8px 0">${[...gta.grid.points].sort((a, b) => (a.row - b.row) || (a.col - b.col)).map(p => `<button data-spot="${p.row},${p.col}" title="Why am I here?" style="background:${rc(p.rank)};color:#fff;border:0;border-radius:8px;height:40px;font-weight:700;cursor:pointer">${p.rank || '–'}</button>`).join('')}</div>` : '';
+  return `${g}<div id="ag-xray">${xrayHtml()}</div>
+   <h4 style="margin:16px 0 2px">Radius-expansion plan</h4><div id="ag-plan">${planHtml()}</div>
+   <h4 style="margin:16px 0 2px">Revenue-lost meter</h4><div id="ag-rev">${revHtml()}</div>`;
+ }
+ async function loadGta() {
+  const x = cur(); if (!x) return; gta = null; xr = null;
+  try { [gta, revCfg] = await Promise.all([api('agency/radius-plan?' + q(x)), api('agency/revenue?business_id=' + encodeURIComponent(x.business_id)).then(r => r.config)]); } catch (e) { gta = { error: e.message }; }
+  const el = document.getElementById('ag-gta'); if (el) el.innerHTML = gtaHtml();
+ }
  function alertHtml() {
   if (!alertsData) return '';
   const rows = alertsData.alerts, muted = alertsData.muted || [];
@@ -92,7 +133,11 @@
     <td class="ag-btns"><button class="secondary" data-copy="${E(r.token)}">Copy link</button><a class="secondary" href="${origin}/report/${E(r.token)}" target="_blank" rel="noopener">Open</a><button class="secondary" data-revoke="${E(r.token)}">Revoke</button></td></tr>`).join('')}</table>` : '<p class="ag-note">No links yet.</p>'}</div>
   <div class="ag-box"><h3>Competitor tracking</h3><p class="ag-sub">Who shows up around you, and whether they are gaining or losing ground between scans. Built from scans you already ran, so it costs no credits.</p>
    <label style="font-weight:600;font-size:12.5px">Scan series<select id="ag-ccombo" style="margin-left:6px;padding:6px 8px">${reports.combos.map((x, i) => `<option value="${i}"${i === compIdx ? ' selected' : ''}>${E(x.business_name)} · ${E(x.keyword)} · ${E(sched.platforms[x.platform] || x.platform)}</option>`).join('') || '<option value="">Run a scan first</option>'}</select></label>
-   <div id="ag-comp">${compHtml()}</div></div>`;
+   <div id="ag-comp">${compHtml()}</div></div>
+  <div class="ag-box"><h3>Grid-to-Action</h3><p class="ag-sub">Turn the red and yellow spots into things to fix. Pick a scan series, click any spot to see why the leaders beat you there, then work through the area plan.</p>
+   <label style="font-weight:600;font-size:12.5px">Scan series<select id="ag-gcombo" style="margin-left:6px;padding:6px 8px">${reports.combos.map((x, i) => `<option value="${i}"${i === gtaIdx ? ' selected' : ''}>${E(x.business_name)} · ${E(x.keyword)} · ${E(sched.platforms[x.platform] || x.platform)}</option>`).join('') || '<option value="">Run a scan first</option>'}</select></label>
+   <div id="ag-gta">${gtaHtml()}</div></div>`;
+  if (!gta && reports.combos.length) loadGta();
   if (!comp && reports.combos.length) loadComp();
  }
 
@@ -114,6 +159,9 @@
    } else if (id === 'ag-bform') {
     const payload = { name: document.getElementById('ag-bname').value, color: document.getElementById('ag-bcolor').value, footer: document.getElementById('ag-bfoot').value, logo: logo === null ? (reports.brand.logo || '') : logo };
     await api('agency/brand', payload); logo = null; toast('Branding saved.'); await reload();
+   } else if (id === 'ag-revform') {
+    const x = cur(); await api('agency/revenue', { business_id: x.business_id, job_value: document.getElementById('ag-rv-job').value.replace(/[$,\s]/g, ''), close_rate: document.getElementById('ag-rv-close').value, monthly_leads: document.getElementById('ag-rv-leads').value });
+    revCfg = (await api('agency/revenue?business_id=' + encodeURIComponent(x.business_id))).config; document.getElementById('ag-rev').innerHTML = revHtml(); toast('Saved. The meter now shows on this client\'s report.'); return;
    } else if (id === 'ag-rform') {
     const x = reports.combos[+document.getElementById('ag-rcombo').value];
     if (!x) throw Error('Run a scan first.');
@@ -121,9 +169,10 @@
     try { await navigator.clipboard.writeText(location.origin + '/report/' + r.token); toast('Link created and copied.'); } catch (_) { toast('Link created.'); }
     await reload();
    }
-  } catch (x) { const el = document.getElementById(id === 'ag-sform' ? 'ag-err' : id === 'ag-bform' ? 'ag-berr' : 'ag-rerr'); if (el) el.textContent = x.message; }
+  } catch (x) { const el = document.getElementById(id === 'ag-sform' ? 'ag-err' : id === 'ag-bform' ? 'ag-berr' : id === 'ag-revform' ? 'ag-rverr' : 'ag-rerr'); if (el) el.textContent = x.message; }
  });
  section.addEventListener('change', e => {
+  if (e.target.id === 'ag-gcombo') { gtaIdx = +e.target.value; gta = xr = null; document.getElementById('ag-gta').innerHTML = gtaHtml(); loadGta(); return; }
   if (e.target.id === 'ag-ccombo') { compIdx = +e.target.value; comp = null; document.getElementById('ag-comp').innerHTML = compHtml(); loadComp(); return; }
   if (e.target.id !== 'ag-blogo') return;
   const f = e.target.files[0]; if (!f) return;
@@ -136,6 +185,10 @@
  section.addEventListener('click', async e => {
   const t = e.target;
   if (t.id === 'ag-logo-clear') { logo = ''; const p = document.getElementById('ag-logo-prev'); p.hidden = true; return; }
+  const spot = t.closest('[data-spot]');
+  if (spot) { const [r, cc] = spot.dataset.spot.split(','); xr = null; document.getElementById('ag-xray').innerHTML = '<p class="ag-note">Loading…</p>'; try { xr = await api(`agency/xray?${q(cur())}&row=${r}&col=${cc}`); } catch (er) { xr = { error: er.message }; } document.getElementById('ag-xray').innerHTML = xrayHtml(); return; }
+  if (t.id === 'ag-plan-copy') { const text = gta.plan.map(g => `${g.area} (${g.priority} priority)\n` + g.tasks.map(k => '  [ ] ' + k).join('\n')).join('\n\n'); try { await navigator.clipboard.writeText(text); toast('Checklist copied.'); } catch (_) { prompt('Copy this checklist:', text); } return; }
+  if (t.id === 'ag-rv-off') { try { await api('agency/revenue', { business_id: cur().business_id, show: false }); revCfg = null; document.getElementById('ag-rev').innerHTML = revHtml(); toast('Meter hidden from the report.'); } catch (er) { toast(er.message); } return; }
   const mu = t.closest('[data-mute]'), un = t.closest('[data-unmute]');
   if (mu || un) { const el = mu || un; try { await api(mu ? 'agency/alerts/mute' : 'agency/alerts/unmute', { business_id: el.dataset.mute || el.dataset.unmute, competitor: el.dataset.all ? null : el.dataset.comp }); await reload(); } catch (x) { toast(x.message); } return; }
   const run = t.closest('[data-run]'), pause = t.closest('[data-pause]'), resume = t.closest('[data-resume]'), del = t.closest('[data-del]'), cp = t.closest('[data-copy]'), rev = t.closest('[data-revoke]');
@@ -156,5 +209,5 @@
   if (have && !ok) have.remove();
   if (nav && ok && Date.now() - badgeAt > 120000) { badgeAt = Date.now(); api('agency/alerts').then(r => { const n = document.getElementById('nav-agency'); if (n) n.querySelector('span').textContent = r.alerts.length ? `Agency (${r.alerts.length})` : 'Agency'; }).catch(() => {}); }
  }, 1000);
- new MutationObserver(() => { if (!section.hidden) { sched = reports = comp = alertsData = null; draw(); load(); } }).observe(section, { attributes: true, attributeFilter: ['hidden'] });
+ new MutationObserver(() => { if (!section.hidden) { sched = reports = comp = alertsData = gta = xr = revCfg = null; draw(); load(); } }).observe(section, { attributes: true, attributeFilter: ['hidden'] });
 })();

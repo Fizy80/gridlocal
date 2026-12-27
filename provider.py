@@ -103,6 +103,14 @@ def cost_of(task):
         return 0.0
 
 
+def _profile(item):
+    """Listing details that already come back with every Maps result, kept for the top results so agencies can see why a rival outranks them."""
+    rating = item.get('rating') if isinstance(item.get('rating'), dict) else {}
+    out = {'category': item.get('category'), 'more_categories': (item.get('additional_categories') or [])[:4], 'rating': rating.get('value'),
+           'reviews': rating.get('votes_count'), 'photos': item.get('total_photos'), 'claimed': item.get('is_claimed'), 'website': item.get('url')}
+    return {k: v for k, v in out.items() if v not in (None, [], '')}
+
+
 def parse_maps(task, result, place_id):
     """Google Maps. The exact listing is matched by Google place ID (ChIJ...) or, when that is what was saved, by feature ID (0x...:0x...)."""
     competitors = []
@@ -117,7 +125,8 @@ def parse_maps(task, result, place_id):
         target = bool(place_id) and str(identifier or '') == place_id
         competitors.append({'name': item.get('title') or 'Unnamed listing', 'rank': position, 'target': target,
                             'place_id': item.get('place_id'), 'feature_id': item.get('feature_id'),
-                            'address': item.get('address'), 'lat': item.get('latitude'), 'lng': item.get('longitude')})
+                            'address': item.get('address'), 'lat': item.get('latitude'), 'lng': item.get('longitude'),
+                            **(_profile(item) if position <= 10 or target else {})})
         if target and rank is None:
             rank = position
     return {'rank': rank, 'competitors': competitors, 'cost': cost_of(task), 'status': 'complete', 'depth': 100}

@@ -8,6 +8,7 @@ Everything here is Agency-only (and the owner). Storage is the serp_cache key/va
 A daily Vercel cron calls /api/cron/schedules, which runs every schedule that is due.
 """
 import datetime as dt
+import hashlib
 import json
 import re
 import secrets
@@ -331,6 +332,7 @@ def public_report(handler, c, token):
         'latest': {'created': latest['created'], 'mode': latest['mode'], 'size': latest['size'], **_stats(pts),
                    'points': [{'lat': p.get('lat'), 'lng': p.get('lng'), 'rank': p.get('rank'), 'status': p.get('status'), 'mentioned': bool(p.get('mentioned'))} for p in pts]},
         'history': history,
+        'meter': (lambda cfg: revenue_meter(pts, cfg) if cfg else None)(_get(c, _revenue_key(aid, r['business_id']))),
         'scans': [{'created': r['created'], 'mode': r['mode'], 'size': r['size'], 'points': [{'row': p.get('row'), 'col': p.get('col'), 'lat': p.get('lat'), 'lng': p.get('lng'), 'rank': p.get('rank')} for p in json.loads(r['results'])]} for r in reversed(rows)]})
 
 
@@ -445,6 +447,192 @@ def competitors(handler, c, account, query):
                             'competitors': out, 'sample': any(sc['mode'] != 'live' for sc in per_scan)})
 
 
+# ---------------------------------------------------------------- Grid-to-Action: competitor X-ray, revenue meter, radius plan
+
+def _latest_scan(c, aid, business_id, keyword, platform):
+    return c.execute("SELECT id, created, results, mode, size, center_lat, center_lng FROM scans WHERE account_id=? AND business_id=? AND keyword=? AND platform=? AND status IN ('complete','partial') ORDER BY created DESC LIMIT 1",
+                     (aid, business_id, keyword, platform or 'google_maps')).fetchone()
+
+
+def _sample_profile(name, keyword, rank):
+    h = hashlib.sha256((name + keyword).encode()).digest()
+    cats = ['Contractor', 'Home improvement', 'Service establishment']
+    return {'category': keyword.title() if h[0] % 3 == 0 else cats[h[1] % 3], 'rating': round(4.0 + (h[2] % 10) / 10, 1), 'reviews': 20 + h[3] % 200 + max(0, 6 - (rank or 6)) * 25,
+            'photos': 5 + h[4] % 60, 'claimed': True, 'website': 'https://example.test/' + ('' if h[5] % 2 else 'locations/city')}
+
+
+def _site_kind(url):
+    if not url:
+        return None
+    path = re.sub(r'^https?://[^/]+', '', str(url)).strip('/')
+    return 'homepage' if not path else 'inner page'
+
+
+def xray(handler, c, account, query):
+    aid = account['id']
+    q = lambda k: (query.get(k) or [''])[0]
+    b = c.execute('SELECT id, name FROM businesses WHERE id=? AND account_id=?', (q('business_id'), aid)).fetchone()
+    sc = _latest_scan(c, aid, q('business_id'), q('keyword'), q('platform')) if b else None
+    if not sc:
+        return handler.respond({'error': 'Scan not found.'}, 404)
+    pts = json.loads(sc['results'])
+    try:
+        row, col = int(q('row')), int(q('col'))
+    except ValueError:
+        raise ValueError('Pick a grid spot.')
+    pt = next((p for p in pts if p.get('row') == row and p.get('col') == col), None)
+    if not pt or pt.get('status') in ('pending', 'error'):
+        return handler.respond({'error': 'No result for that spot.'}, 404)
+    sample = sc['mode'] != 'live'
+    keyword = q('keyword')
+    words = [w for w in re.findall(r'[a-z0-9]+', keyword.lower()) if len(w) >= 4]
+    comps = sorted(pt.get('competitors') or [], key=lambda x: x.get('rank') or 999)
+    mine = next((x for x in comps if x.get('target')), None)
+    if not mine:   # the client is not listed at this spot: borrow its profile from any spot where it is
+        mine = next((x for p in pts for x in (p.get('competitors') or []) if x.get('target')), None)
+    def row_of(x, rank):
+        d = dict(x)
+        if sample and not d.get('reviews'):
+            d = {**_sample_profile(x.get('name', ''), keyword, rank), **{k: v for k, v in d.items() if k in ('name', 'rank')}}
+        name = d.get('name') or ''
+        return {'name': name, 'rank': rank, 'category': d.get('category'), 'rating': d.get('rating'), 'reviews': d.get('reviews'), 'photos': d.get('photos'),
+                'keyword_in_name': any(w in name.lower() for w in words) if words else None, 'site': _site_kind(d.get('website')), 'claimed': d.get('claimed')}
+    top = [row_of(x, x.get('rank')) for x in comps if not x.get('target')][:3]
+    me = row_of(mine or {'name': b['name']}, pt.get('rank'))
+    me['name'] = b['name']
+    gaps = []
+    lead = top[0] if top else None
+    if lead:
+        if lead['reviews'] is not None and me['reviews'] is not None and lead['reviews'] > me['reviews']:
+            gaps.append(f"The #{lead['rank']} listing has {lead['reviews']:,} reviews and you have {me['reviews']:,}. Earning more reviews is the most direct way to close that gap.")
+        if lead['rating'] is not None and me['rating'] is not None and lead['rating'] - me['rating'] >= 0.2:
+            gaps.append(f"Their rating is {lead['rating']} against your {me['rating']}. Replying to reviews and asking happy customers to rate you helps.")
+        if lead['category'] and me['category'] and lead['category'].lower() != me['category'].lower():
+            gaps.append(f"Their main category is “{lead['category']}” and yours is “{me['category']}”. Check yours matches how customers search.")
+        if lead['keyword_in_name'] and not me['keyword_in_name']:
+            gaps.append('Their business name contains the search words and yours does not. Only use your real, registered business name, but note it gives them an edge.')
+        if lead['photos'] is not None and me['photos'] is not None and lead['photos'] > me['photos'] * 1.3:
+            gaps.append(f"They have {lead['photos']} photos and you have {me['photos']}. Add recent job photos to your profile.")
+        if lead['site'] == 'inner page' and me['site'] == 'homepage':
+            gaps.append('Their profile links to a dedicated location or service page, yours to the homepage. A page built for this area can help.')
+    if not gaps:
+        gaps.append('Nothing stands out in the details we have for this spot.' if top else 'No competitor details were returned for this spot.')
+    missing = [] if not (mine is None) else ['Your own listing was not found in any spot, so your side of the comparison is limited.']
+    return handler.respond({'spot': {'row': row, 'col': col, 'rank': pt.get('rank')}, 'you': me, 'leaders': top, 'gaps': gaps, 'notes': missing, 'sample': sample,
+                            'unavailable': ['Review velocity (needs repeated scans)', 'Citation and backlink strength']})
+
+
+def _revenue_key(aid, bid):
+    return f'revenue:{aid}:{bid}'
+
+
+def revenue_meter(points, cfg):
+    """Translate grid coverage into missed enquiries and dollars. Top-3 spots win the call, 4-10 win about half, the rest none."""
+    ok = [p for p in points if p.get('status') not in ('pending', 'error')]
+    if not ok:
+        return None
+    lost = sum(0 if (p.get('rank') or 99) <= 3 else 0.5 if (p.get('rank') or 99) <= 10 else 1 for p in ok) / len(ok)
+    invisible = sum(1 for p in ok if (p.get('rank') or 99) > 10) / len(ok)
+    leads = cfg['monthly_leads']
+    missed = leads * lost
+    lo, hi = round(missed * 0.75), round(missed * 1.25)
+    value = cfg['job_value'] * cfg['close_rate'] / 100
+    return {'invisible_pct': round(invisible * 100), 'weak_pct': round(lost * 100), 'missed_low': lo, 'missed_high': max(hi, lo), 'revenue_low': round(lo * value), 'revenue_high': round(max(hi, lo) * value),
+            'job_value': cfg['job_value'], 'close_rate': cfg['close_rate'], 'monthly_leads': leads}
+
+
+def revenue_get(handler, c, account, query):
+    bid = (query.get('business_id') or [''])[0]
+    return handler.respond({'config': _get(c, _revenue_key(account['id'], bid))})
+
+
+def revenue_save(handler, c, account, data):
+    aid = account['id']
+    b = c.execute('SELECT id FROM businesses WHERE id=? AND account_id=?', (data.get('business_id'), aid)).fetchone()
+    if not b:
+        return handler.respond({'error': 'Location not found.'}, 404)
+    if data.get('show') is False:
+        _put(c, _revenue_key(aid, b['id']), None)
+        c.commit()
+        return handler.respond({'ok': True})
+    try:
+        cfg = {'job_value': float(data.get('job_value')), 'close_rate': float(data.get('close_rate')), 'monthly_leads': float(data.get('monthly_leads'))}
+    except (TypeError, ValueError):
+        raise ValueError('Enter numbers for job value, close rate and monthly enquiries.')
+    if not (1 <= cfg['job_value'] <= 10_000_000) or not (1 <= cfg['close_rate'] <= 100) or not (1 <= cfg['monthly_leads'] <= 100_000):
+        raise ValueError('Job value must be 1 or more, close rate 1 to 100 percent, and monthly enquiries 1 or more.')
+    _put(c, _revenue_key(aid, b['id']), cfg)
+    c.commit()
+    return handler.respond({'ok': True})
+
+
+_POSTAL = re.compile(r'\b([A-Za-z]\d[A-Za-z])[ -]?(\d[A-Za-z]\d)\b|\b(\d{5})(?:-\d{4})?\b')
+
+
+def _area_of(address):
+    """(city, postal prefix) from a listing address such as '12 Main St, Toronto, ON M5V 1A1'."""
+    if not address:
+        return None, None
+    m = _POSTAL.search(address)
+    postal = (m.group(1).upper() if m and m.group(1) else m.group(3) if m else None)
+    parts = [x.strip() for x in str(address).split(',') if x.strip()]
+    city = None
+    for part in reversed(parts[:-1] if len(parts) > 1 else parts):
+        cleaned = _POSTAL.sub('', part).strip()
+        if cleaned and not re.fullmatch(r'[A-Z]{2}', cleaned) and not cleaned.isdigit() and not re.match(r'^\d', cleaned):
+            city = cleaned
+            break
+    return city, postal
+
+
+def radius_plan(handler, c, account, query):
+    aid = account['id']
+    q = lambda k: (query.get(k) or [''])[0]
+    b = c.execute('SELECT id, name FROM businesses WHERE id=? AND account_id=?', (q('business_id'), aid)).fetchone()
+    sc = _latest_scan(c, aid, q('business_id'), q('keyword'), q('platform')) if b else None
+    if not sc:
+        return handler.respond({'error': 'Scan not found.'}, 404)
+    pts = [p for p in json.loads(sc['results']) if p.get('status') not in ('pending', 'error')]
+    size = sc['size']
+    mid = (size - 1) / 2
+    ring = lambda p: max(abs(p['row'] - mid), abs(p['col'] - mid)) if p.get('row') is not None else 0
+    outer = max((ring(p) for p in pts), default=0)
+    keyword = q('keyword')
+    groups = {}
+    for p in pts:
+        rank = p.get('rank') or 99
+        if rank <= 3 or ring(p) < max(1, outer - 0.01 if size <= 3 else outer - 1):
+            continue
+        tally = {}
+        for x in p.get('competitors') or []:
+            city, postal = _area_of(x.get('address'))
+            if city or postal:
+                tally[(city, postal)] = tally.get((city, postal), 0) + 1
+        area = max(tally, key=tally.get) if tally else None
+        if area:
+            label = ' '.join(v for v in (area[0], area[1]) if v)
+        else:
+            ns = 'north' if p['row'] < mid else 'south' if p['row'] > mid else ''
+            ew = 'west' if p['col'] < mid else 'east' if p['col'] > mid else ''
+            label = f"{ns}{'-' if ns and ew else ''}{ew} edge of your grid"
+        g = groups.setdefault(label, {'area': label, 'city': area[0] if area else None, 'postal': area[1] if area else None, 'spots': 0, 'worst': 0, 'not_found': 0, 'from_addresses': bool(area)})
+        g['spots'] += 1
+        g['worst'] = max(g['worst'], 99 if not p.get('rank') else p['rank'])
+        g['not_found'] += 0 if p.get('rank') else 1
+    plan = []
+    for g in sorted(groups.values(), key=lambda g: (-g['spots'], -g['not_found'], -g['worst'])):
+        a = g['area']
+        g['worst'] = None if g['worst'] == 99 else g['worst']
+        g['priority'] = 'High' if g['not_found'] >= 1 and g['spots'] >= 2 else 'Medium' if g['not_found'] or g['spots'] >= 2 else 'Low'
+        g['tasks'] = [f'Build or expand a page on your website for “{keyword}” in {a}, with local details, photos and a short FAQ.' if g['from_addresses'] else f'Build a service-area page for the {a} and name the suburbs and postal codes you serve there.',
+                      f'Link to that page from your homepage, your main service page and the nearest area page you already rank for.',
+                      f'Publish a Google Business Profile post about a recent {keyword} job in {a}.',
+                      f'Ask your next two customers from {a} for a review that mentions the service and the area.']
+        plan.append(g)
+    return handler.respond({'business': b['name'], 'keyword': keyword, 'scanned': sc['created'], 'sample': sc['mode'] != 'live', 'grid': {'size': size, 'points': [{'row': p.get('row'), 'col': p.get('col'), 'rank': p.get('rank')} for p in pts]}, 'outer_spots': sum(1 for p in pts if ring(p) >= outer), 'plan': plan[:12],
+                            'note': 'Areas come from the addresses of businesses listed at each weak spot.' if any(g['from_addresses'] for g in plan) else 'Real scans name the suburb and postal code of each weak spot. Sample scans show the side of the grid instead.'})
+
+
 # ---------------------------------------------------------------- routing (called from extras.handle_get / handle_post)
 
 def handle_get(handler, c, account, path):
@@ -462,6 +650,9 @@ def handle_get(handler, c, account, path):
         list_reports(handler, c, account)
     elif path == '/api/agency/alerts':
         alerts(handler, c, account)
+    elif path in ('/api/agency/xray', '/api/agency/radius-plan', '/api/agency/revenue'):
+        from urllib.parse import parse_qs, urlparse
+        {'/api/agency/xray': xray, '/api/agency/radius-plan': radius_plan, '/api/agency/revenue': revenue_get}[path](handler, c, account, parse_qs(urlparse(handler.path).query))
     elif path == '/api/agency/competitors':
         competitors(handler, c, account, __import__('urllib.parse', fromlist=['x']).parse_qs(__import__('urllib.parse', fromlist=['x']).urlparse(handler.path).query))
     else:
@@ -478,7 +669,7 @@ def handle_post(handler, c, account, aid, path, data):
         return True
     routes = {'/api/agency/schedules': create_schedule, '/api/agency/schedules/update': update_schedule, '/api/agency/schedules/run': run_now,
               '/api/agency/brand': save_brand, '/api/agency/reports': create_report, '/api/agency/reports/revoke': revoke_report,
-              '/api/agency/alerts/mute': lambda h, c, a, d: mute(h, c, a, d, True), '/api/agency/alerts/unmute': lambda h, c, a, d: mute(h, c, a, d, False)}
+              '/api/agency/revenue': revenue_save, '/api/agency/alerts/mute': lambda h, c, a, d: mute(h, c, a, d, True), '/api/agency/alerts/unmute': lambda h, c, a, d: mute(h, c, a, d, False)}
     fn = routes.get(path)
     if not fn:
         return None
