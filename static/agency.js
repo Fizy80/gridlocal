@@ -17,7 +17,7 @@
  .ag-btns{display:flex;gap:6px;flex-wrap:wrap}.ag-btns button,.ag-btns a{font-size:12px;padding:4px 9px}
  @media(max-width:640px){.ag-brand{grid-template-columns:1fr}}`;
  document.head.append(css);
- let gta = null, gtaIdx = 0, xr = null, revCfg = null, badgeAt = 0, alertsData = null, sched = null, reports = null, loading = false, logo = null, comp = null, compIdx = 0;
+ let dens = null, gta = null, gtaIdx = 0, xr = null, revCfg = null, badgeAt = 0, alertsData = null, sched = null, reports = null, loading = false, logo = null, comp = null, compIdx = 0;
  const E = s => esc(String(s ?? ''));
  const day = s => s ? new Date(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—';
 
@@ -65,11 +65,28 @@
    <p style="margin:10px 0 4px"><b>Why #1 is ahead here</b></p><ul style="margin:0 0 0 18px;font-size:13.5px">${xr.gaps.map(g => `<li>${E(g)}</li>`).join('')}</ul>${xr.notes.map(n => `<p class="ag-note">${E(n)}</p>`).join('')}
    <p class="ag-note">Not measured yet: ${xr.unavailable.map(E).join('; ')}.</p>`;
  }
+
+ const nf = n => Math.round(n).toLocaleString();
+ function densHtml() {
+  if (!dens) return '<p class="ag-note">Loading population data…</p>';
+  if (dens.error) return `<p class="ag-note">${E(dens.error)}</p>`;
+  const r = dens.reach, max = Math.max(...dens.spots.map(s => s.pop), 1);
+  const cell = s => { const a = 0.12 + 0.88 * s.pop / max; return `<div title="${nf(s.pop)} people, about ${nf(s.homes)} homes" style="background:rgba(60,90,200,${a.toFixed(2)});color:${a > 0.5 ? '#fff' : '#223'};border-radius:6px;font-size:11px;text-align:center;padding:5px 0;outline:3px solid ${rc(s.rank)};outline-offset:-3px">${s.pop >= 1000 ? (s.pop / 1000).toFixed(1) + 'k' : nf(s.pop)}</div>`; };
+  const sorted = [...dens.spots].sort((a, b) => (a.row - b.row) || (a.col - b.col));
+  const sug = dens.suggestion && !dens.suggestion.error ? dens.suggestion : null;
+  const tr = dens.trend.length > 1 ? `<p class="ag-note">Homes reached over time: ${dens.trend.map(t => `${new Date(t.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${nf(t.homes_top3)} (${t.pct_top3}%)`).join(' → ')}</p>` : '';
+  return `<p style="font-size:15px;margin:8px 0">You are in the <b>top 3</b> for about <b>${nf(r.homes_top3)} of ${nf(r.homes)} homes</b> (${nf(r.people_top3)} of ${nf(r.people)} people), <b>${r.pct_top3 ?? 0}%</b> of the people in this grid.${dens.sample ? ' <small>(Sample ranks on real population.)</small>' : ''}</p>${tr}
+   <div style="display:grid;grid-template-columns:repeat(${dens.size},minmax(34px,48px));gap:3px;margin:8px 0">${sorted.map(cell).join('')}</div>
+   <p class="ag-note">Blue = people in each grid cell (darker is denser). The outline shows your rank there: green top 3, amber 4–10, red lower, grey not found.</p>
+   ${dens.untapped.length ? `<p style="margin:8px 0 2px"><b>Biggest populations you are not winning yet</b></p><ul style="margin:0 0 0 18px;font-size:13.5px">${dens.untapped.map(s => `<li>Spot ${s.row + 1},${s.col + 1}: about ${nf(s.homes)} homes, you rank ${s.rank || 'nowhere'}</li>`).join('')}</ul>` : '<p class="ag-note">You are in the top 3 in all of the most populated spots.</p>'}
+   ${sug ? (sug.gain_pct > 5 ? `<p style="margin:10px 0 2px"><b>Better scan area:</b> centering the grid at ${sug.lat}, ${sug.lng} (${sug.km_moved} km away) would cover about ${nf(sug.people)} people, ${sug.gain_pct}% more than now. <button class="secondary" data-usecenter="${sug.lat},${sug.lng}">Use as scan center</button></p>` : '<p class="ag-note">Your grid already covers about as many people as any nearby area of the same size.</p>') : ''}
+   <p class="ag-note">${E(dens.source)} Costs no credits.</p>`;
+ }
  function planHtml() {
   if (!gta) return '<p class="ag-note">Loading…</p>';
   if (gta.error) return `<p class="ag-err">${E(gta.error)}</p>`;
   if (!gta.plan.length) return '<p class="ag-note">No weak spots on the outer ring. Nice work: nothing to expand into right now.</p>';
-  return `<p class="ag-note">${E(gta.note)}${gta.sample ? ' (Sample scan.)' : ''}</p>${gta.plan.map(g => `<div style="border:1px solid rgba(13,14,15,.12);border-radius:10px;padding:10px 12px;margin:8px 0"><b>${E(g.area)}</b> <span class="ag-tag ${g.priority === 'High' ? 'off' : ''}">${g.priority} priority</span> <small>${g.spots} weak spot${g.spots === 1 ? '' : 's'}${g.not_found ? ', not found in ' + g.not_found : g.worst ? ', worst rank ' + g.worst : ''}</small>
+  return `<p class="ag-note">${E(gta.note)}${gta.sample ? ' (Sample scan.)' : ''}</p>${gta.plan.map(g => `<div style="border:1px solid rgba(13,14,15,.12);border-radius:10px;padding:10px 12px;margin:8px 0"><b>${E(g.area)}</b> <span class="ag-tag ${g.priority === 'High' ? 'off' : ''}">${g.priority} priority</span> <small>${g.spots} weak spot${g.spots === 1 ? '' : 's'}${g.not_found ? ', not found in ' + g.not_found : g.worst ? ', worst rank ' + g.worst : ''}${g.homes ? ' · about ' + nf(g.homes) + ' homes' : ''}</small>
    <ul style="margin:6px 0 0 18px;font-size:13.5px">${g.tasks.map(t => `<li>${E(t)}</li>`).join('')}</ul></div>`).join('')}<p><button class="secondary" id="ag-plan-copy">Copy checklist</button></p>`;
  }
  function revHtml() {
@@ -84,11 +101,13 @@
   const x = cur(); if (!x) return '<p class="ag-note">Run a scan first.</p>';
   const g = gta && gta.grid ? `<div style="display:grid;grid-template-columns:repeat(${gta.grid.size},44px);gap:4px;margin:8px 0">${[...gta.grid.points].sort((a, b) => (a.row - b.row) || (a.col - b.col)).map(p => `<button data-spot="${p.row},${p.col}" title="Why am I here?" style="background:${rc(p.rank)};color:#fff;border:0;border-radius:8px;height:40px;font-weight:700;cursor:pointer">${p.rank || '–'}</button>`).join('')}</div>` : '';
   return `${g}<div id="ag-xray">${xrayHtml()}</div>
+   <h4 style="margin:16px 0 2px">Reach and density</h4><div id="ag-dens">${densHtml()}</div>
    <h4 style="margin:16px 0 2px">Radius-expansion plan</h4><div id="ag-plan">${planHtml()}</div>
    <h4 style="margin:16px 0 2px">Revenue-lost meter</h4><div id="ag-rev">${revHtml()}</div>`;
  }
  async function loadGta() {
-  const x = cur(); if (!x) return; gta = null; xr = null;
+  const x = cur(); if (!x) return; gta = null; xr = null; dens = null;
+  api('agency/density?' + q(x)).then(r => { dens = r; }, e => { dens = { error: e.message }; }).then(() => { const el = document.getElementById('ag-dens'); if (el) el.innerHTML = densHtml(); });
   try { [gta, revCfg] = await Promise.all([api('agency/radius-plan?' + q(x)), api('agency/revenue?business_id=' + encodeURIComponent(x.business_id)).then(r => r.config)]); } catch (e) { gta = { error: e.message }; }
   const el = document.getElementById('ag-gta'); if (el) el.innerHTML = gtaHtml();
  }
@@ -185,6 +204,8 @@
  section.addEventListener('click', async e => {
   const t = e.target;
   if (t.id === 'ag-logo-clear') { logo = ''; const p = document.getElementById('ag-logo-prev'); p.hidden = true; return; }
+  const uc = t.closest('[data-usecenter]');
+  if (uc) { const [la, ln] = uc.dataset.usecenter.split(','); const a1 = document.getElementById('center-lat'), a2 = document.getElementById('center-lng'); if (a1 && a2) { a1.value = la; a2.value = ln; a1.dispatchEvent(new Event('input', { bubbles: true })); a2.dispatchEvent(new Event('input', { bubbles: true })); view('overview'); toast('Scan center set. Run your next scan from the Map explorer.'); } else { try { await navigator.clipboard.writeText(la + ', ' + ln); } catch (_) {} toast('Coordinates copied: ' + la + ', ' + ln); } return; }
   const spot = t.closest('[data-spot]');
   if (spot) { const [r, cc] = spot.dataset.spot.split(','); xr = null; document.getElementById('ag-xray').innerHTML = '<p class="ag-note">Loading…</p>'; try { xr = await api(`agency/xray?${q(cur())}&row=${r}&col=${cc}`); } catch (er) { xr = { error: er.message }; } document.getElementById('ag-xray').innerHTML = xrayHtml(); return; }
   if (t.id === 'ag-plan-copy') { const text = gta.plan.map(g => `${g.area} (${g.priority} priority)\n` + g.tasks.map(k => '  [ ] ' + k).join('\n')).join('\n\n'); try { await navigator.clipboard.writeText(text); toast('Checklist copied.'); } catch (_) { prompt('Copy this checklist:', text); } return; }
@@ -209,5 +230,5 @@
   if (have && !ok) have.remove();
   if (nav && ok && Date.now() - badgeAt > 120000) { badgeAt = Date.now(); api('agency/alerts').then(r => { const n = document.getElementById('nav-agency'); if (n) n.querySelector('span').textContent = r.alerts.length ? `Agency (${r.alerts.length})` : 'Agency'; }).catch(() => {}); }
  }, 1000);
- new MutationObserver(() => { if (!section.hidden) { sched = reports = comp = alertsData = gta = xr = revCfg = null; draw(); load(); } }).observe(section, { attributes: true, attributeFilter: ['hidden'] });
+ new MutationObserver(() => { if (!section.hidden) { sched = reports = comp = alertsData = gta = xr = revCfg = dens = null; draw(); load(); } }).observe(section, { attributes: true, attributeFilter: ['hidden'] });
 })();

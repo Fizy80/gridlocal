@@ -14,6 +14,7 @@ import re
 import secrets
 import time
 
+import density
 import extras
 import verification
 
@@ -315,7 +316,7 @@ def public_report(handler, c, token):
         return handler.respond({'error': 'This report link is no longer available.'}, 404)
     aid = r['aid']
     b = c.execute('SELECT name, address FROM businesses WHERE id=? AND account_id=?', (r['business_id'], aid)).fetchone()
-    rows = c.execute("SELECT created, results, mode, size FROM scans WHERE account_id=? AND business_id=? AND keyword=? AND platform=? AND status IN ('complete','partial') ORDER BY created DESC LIMIT 20",
+    rows = c.execute("SELECT created, results, mode, size, spacing FROM scans WHERE account_id=? AND business_id=? AND keyword=? AND platform=? AND status IN ('complete','partial') ORDER BY created DESC LIMIT 20",
                      (aid, r['business_id'], r['keyword'], r['platform'])).fetchall()
     if not b or not rows:
         return handler.respond({'error': 'This report has no scans yet.'}, 404)
@@ -326,13 +327,21 @@ def public_report(handler, c, token):
     latest = rows[0]
     pts = json.loads(latest['results'])
     brand = get_brand(c, aid)
+    pub_cells = density.for_points(c, pts, latest['size'], latest['spacing'] or SPACING_KM)
+    pub_trend = []
+    if pub_cells:
+        for row in reversed(rows):
+            if row['size'] == latest['size']:
+                rr = density.reach(json.loads(row['results']), pub_cells)
+                pub_trend.append({'created': row['created'], 'pct_top3': rr['pct_top3'], 'homes_top3': rr['homes_top3']})
     return handler.respond({
         'brand': {'name': brand['name'], 'color': brand['color'], 'logo': brand['logo'], 'footer': brand['footer']},
         'business': {'name': b['name'], 'address': b['address']}, 'keyword': r['keyword'], 'platform': _srv(handler).PLATFORMS.get(r['platform'], {}).get('name', r['platform']),
         'latest': {'created': latest['created'], 'mode': latest['mode'], 'size': latest['size'], **_stats(pts),
                    'points': [{'lat': p.get('lat'), 'lng': p.get('lng'), 'rank': p.get('rank'), 'status': p.get('status'), 'mentioned': bool(p.get('mentioned'))} for p in pts]},
         'history': history,
-        'meter': (lambda cfg: revenue_meter(pts, cfg) if cfg else None)(_get(c, _revenue_key(aid, r['business_id']))),
+        'meter': (lambda cfg: revenue_meter(pts, cfg, pub_cells) if cfg else None)(_get(c, _revenue_key(aid, r['business_id']))),
+        'reach': (density.reach(pts, pub_cells) if pub_cells else None), 'reach_trend': pub_trend,
         'scans': [{'created': r['created'], 'mode': r['mode'], 'size': r['size'], 'points': [{'row': p.get('row'), 'col': p.get('col'), 'lat': p.get('lat'), 'lng': p.get('lng'), 'rank': p.get('rank')} for p in json.loads(r['results'])]} for r in reversed(rows)]})
 
 
@@ -450,7 +459,7 @@ def competitors(handler, c, account, query):
 # ---------------------------------------------------------------- Grid-to-Action: competitor X-ray, revenue meter, radius plan
 
 def _latest_scan(c, aid, business_id, keyword, platform):
-    return c.execute("SELECT id, created, results, mode, size, center_lat, center_lng FROM scans WHERE account_id=? AND business_id=? AND keyword=? AND platform=? AND status IN ('complete','partial') ORDER BY created DESC LIMIT 1",
+    return c.execute("SELECT id, created, results, mode, size, spacing, center_lat, center_lng FROM scans WHERE account_id=? AND business_id=? AND keyword=? AND platform=? AND status IN ('complete','partial') ORDER BY created DESC LIMIT 1",
                      (aid, business_id, keyword, platform or 'google_maps')).fetchone()
 
 
@@ -526,19 +535,24 @@ def _revenue_key(aid, bid):
     return f'revenue:{aid}:{bid}'
 
 
-def revenue_meter(points, cfg):
+def revenue_meter(points, cfg, cells=None):
     """Translate grid coverage into missed enquiries and dollars. Top-3 spots win the call, 4-10 win about half, the rest none."""
     ok = [p for p in points if p.get('status') not in ('pending', 'error')]
     if not ok:
         return None
-    lost = sum(0 if (p.get('rank') or 99) <= 3 else 0.5 if (p.get('rank') or 99) <= 10 else 1 for p in ok) / len(ok)
-    invisible = sum(1 for p in ok if (p.get('rank') or 99) > 10) / len(ok)
+    w = lambda p: (cells.get((p.get('row'), p.get('col'))) or {}).get('pop', 0) if cells else 1
+    weights = [w(p) for p in ok]
+    if not sum(weights):
+        weights = [1] * len(ok)
+    total = sum(weights)
+    lost = sum(wt * (0 if (p.get('rank') or 99) <= 3 else 0.5 if (p.get('rank') or 99) <= 10 else 1) for wt, p in zip(weights, ok)) / total
+    invisible = sum(wt for wt, p in zip(weights, ok) if (p.get('rank') or 99) > 10) / total
     leads = cfg['monthly_leads']
     missed = leads * lost
     lo, hi = round(missed * 0.75), round(missed * 1.25)
     value = cfg['job_value'] * cfg['close_rate'] / 100
     return {'invisible_pct': round(invisible * 100), 'weak_pct': round(lost * 100), 'missed_low': lo, 'missed_high': max(hi, lo), 'revenue_low': round(lo * value), 'revenue_high': round(max(hi, lo) * value),
-            'job_value': cfg['job_value'], 'close_rate': cfg['close_rate'], 'monthly_leads': leads}
+            'job_value': cfg['job_value'], 'close_rate': cfg['close_rate'], 'monthly_leads': leads, 'weighted_by_people': bool(cells)}
 
 
 def revenue_get(handler, c, account, query):
@@ -598,6 +612,7 @@ def radius_plan(handler, c, account, query):
     ring = lambda p: max(abs(p['row'] - mid), abs(p['col'] - mid)) if p.get('row') is not None else 0
     outer = max((ring(p) for p in pts), default=0)
     keyword = q('keyword')
+    cells = density.for_points(c, pts, size, sc['spacing'] or SPACING_KM, fetch=True)
     groups = {}
     for p in pts:
         rank = p.get('rank') or 99
@@ -617,13 +632,20 @@ def radius_plan(handler, c, account, query):
             label = f"{ns}{'-' if ns and ew else ''}{ew} edge of your grid"
         g = groups.setdefault(label, {'area': label, 'city': area[0] if area else None, 'postal': area[1] if area else None, 'spots': 0, 'worst': 0, 'not_found': 0, 'from_addresses': bool(area)})
         g['spots'] += 1
+        cell = (cells or {}).get((p['row'], p['col']))
+        if cell:
+            g['people'] = g.get('people', 0) + cell['pop']
+            g['homes'] = g.get('homes', 0) + cell['homes']
         g['worst'] = max(g['worst'], 99 if not p.get('rank') else p['rank'])
         g['not_found'] += 0 if p.get('rank') else 1
     plan = []
-    for g in sorted(groups.values(), key=lambda g: (-g['spots'], -g['not_found'], -g['worst'])):
+    plan_homes_max = max((g.get('homes', 0) for g in groups.values()), default=0)
+    for g in sorted(groups.values(), key=lambda g: (-g.get('homes', 0), -g['spots'], -g['not_found'], -g['worst'])):
         a = g['area']
         g['worst'] = None if g['worst'] == 99 else g['worst']
         g['priority'] = 'High' if g['not_found'] >= 1 and g['spots'] >= 2 else 'Medium' if g['not_found'] or g['spots'] >= 2 else 'Low'
+        if cells and g.get('homes') is not None and plan_homes_max and g['homes'] >= 0.6 * plan_homes_max:
+            g['priority'] = 'High'
         g['tasks'] = [f'Build or expand a page on your website for “{keyword}” in {a}, with local details, photos and a short FAQ.' if g['from_addresses'] else f'Build a service-area page for the {a} and name the suburbs and postal codes you serve there.',
                       f'Link to that page from your homepage, your main service page and the nearest area page you already rank for.',
                       f'Publish a Google Business Profile post about a recent {keyword} job in {a}.',
@@ -631,6 +653,33 @@ def radius_plan(handler, c, account, query):
         plan.append(g)
     return handler.respond({'business': b['name'], 'keyword': keyword, 'scanned': sc['created'], 'sample': sc['mode'] != 'live', 'grid': {'size': size, 'points': [{'row': p.get('row'), 'col': p.get('col'), 'rank': p.get('rank')} for p in pts]}, 'outer_spots': sum(1 for p in pts if ring(p) >= outer), 'plan': plan[:12],
                             'note': 'Areas come from the addresses of businesses listed at each weak spot.' if any(g['from_addresses'] for g in plan) else 'Real scans name the suburb and postal code of each weak spot. Sample scans show the side of the grid instead.'})
+
+
+def density_view(handler, c, account, query):
+    srv = _srv(handler)
+    aid = account['id']
+    q = lambda k: (query.get(k) or [''])[0]
+    b = c.execute('SELECT id, name, lat, lng FROM businesses WHERE id=? AND account_id=?', (q('business_id'), aid)).fetchone()
+    sc = _latest_scan(c, aid, q('business_id'), q('keyword'), q('platform')) if b else None
+    if not sc:
+        return handler.respond({'error': 'Scan not found.'}, 404)
+    pts = json.loads(sc['results'])
+    cells = density.for_points(c, pts, sc['size'], sc['spacing'] or SPACING_KM)
+    if not cells:
+        return handler.respond({'error': 'Population data is not available right now. Nothing was charged; try again in a few minutes.'}, 503)
+    me = density.reach(pts, cells)
+    spots = [{'row': p['row'], 'col': p['col'], 'rank': p.get('rank'), **cells[(p['row'], p['col'])]} for p in pts if (p.get('row'), p.get('col')) in cells and p.get('status') not in ('pending', 'error')]
+    densest = sorted(spots, key=lambda x: -x['pop'])[:5]
+    untapped = [x for x in sorted(spots, key=lambda x: -x['pop']) if (x['rank'] or 99) > 3][:5]
+    trend = []
+    for r in c.execute("SELECT created, results, mode FROM scans WHERE account_id=? AND business_id=? AND keyword=? AND platform=? AND size=? AND status IN ('complete','partial') AND ABS(center_lat-?)<0.0002 AND ABS(center_lng-?)<0.0002 ORDER BY created DESC LIMIT 20",
+                       (aid, b['id'], q('keyword'), q('platform') or 'google_maps', sc['size'], sc['center_lat'], sc['center_lng'])).fetchall():
+        rr = density.reach(json.loads(r['results']), cells)
+        trend.append({'created': r['created'], 'pct_top3': rr['pct_top3'], 'homes_top3': rr['homes_top3']})
+    trend.reverse()
+    best = density.best_window(c, sc['center_lat'] if sc['center_lat'] is not None else b['lat'], sc['center_lng'] if sc['center_lng'] is not None else b['lng'], sc['size'], sc['spacing'] or SPACING_KM, srv.grid)
+    return handler.respond({'size': sc['size'], 'reach': me, 'spots': spots, 'densest': densest, 'untapped': untapped, 'trend': trend, 'suggestion': best, 'sample': sc['mode'] != 'live',
+                            'people_per_home': density.PEOPLE_PER_HOME, 'source': 'WorldPop 100 m population estimates (2025). Homes are an estimate: people divided by %s.' % density.PEOPLE_PER_HOME})
 
 
 # ---------------------------------------------------------------- routing (called from extras.handle_get / handle_post)
@@ -650,9 +699,9 @@ def handle_get(handler, c, account, path):
         list_reports(handler, c, account)
     elif path == '/api/agency/alerts':
         alerts(handler, c, account)
-    elif path in ('/api/agency/xray', '/api/agency/radius-plan', '/api/agency/revenue'):
+    elif path in ('/api/agency/xray', '/api/agency/radius-plan', '/api/agency/revenue', '/api/agency/density'):
         from urllib.parse import parse_qs, urlparse
-        {'/api/agency/xray': xray, '/api/agency/radius-plan': radius_plan, '/api/agency/revenue': revenue_get}[path](handler, c, account, parse_qs(urlparse(handler.path).query))
+        {'/api/agency/xray': xray, '/api/agency/radius-plan': radius_plan, '/api/agency/revenue': revenue_get, '/api/agency/density': density_view}[path](handler, c, account, parse_qs(urlparse(handler.path).query))
     elif path == '/api/agency/competitors':
         competitors(handler, c, account, __import__('urllib.parse', fromlist=['x']).parse_qs(__import__('urllib.parse', fromlist=['x']).urlparse(handler.path).query))
     else:

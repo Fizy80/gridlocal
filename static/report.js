@@ -45,11 +45,18 @@
   const big = main.slice().sort((a, b) => b.size - a.size)[0]; if (big && big.size >= 3) t += ` The biggest move was ${big.size} places.`;
   return t + (main === ups ? ' Good signs like this usually come from stronger reviews, fresher profile activity or nearby competitors dropping back.' : ' Slips like this are often caused by a competitor gaining reviews or activity nearby, so it is worth checking who moved up.');
  }
+ function reachCard() {
+  const x = d.reach; if (!x || !x.homes) return '';
+  const n = v => Math.round(v).toLocaleString(), t = d.reach_trend || [];
+  const trend = t.length > 1 ? `<p style="margin:8px 0 0;font-size:13px;color:#3a3f46">Homes reached: ${t.map(p => `${new Date(p.created).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} <b>${n(p.homes_top3)}</b>`).join(' → ')}</p>` : '';
+  return `<div class="card" style="border-left:6px solid var(--brand)"><b>Homes reached</b><p style="margin:8px 0 0;font-size:18px">You show in the top 3 for about <b>${n(x.homes_top3)}</b> of <b>${n(x.homes)}</b> homes in this area (<b>${x.pct_top3 ?? 0}%</b> of the ${n(x.people)} people)${demo ? ' <small>(sample rankings)</small>' : ''}.</p>${trend}
+   <p style="margin:8px 0 0;font-size:12.5px;color:#5b6068">Population from WorldPop 100 m estimates (2025). Homes are estimated as people divided by 2.5.</p></div>`;
+ }
  function meterCard() {
   const m = d.meter; if (!m) return '';
   const money = n => '$' + n.toLocaleString();
   return `<div class="card" style="border-left:6px solid #d9503f"><b>What this visibility is costing</b><p style="margin:8px 0 0;font-size:15px">Your business is hard to find in <b>${m.invisible_pct}%</b> of the area customers search from. That is an estimated <b>${m.missed_low}–${m.missed_high}</b> missed quote requests a month, worth roughly <b>${money(m.revenue_low)}–${money(m.revenue_high)}</b> in jobs${demo ? ' (sample data)' : ''}.</p>
-   <p style="margin:8px 0 0;font-size:12.5px;color:#5b6068">Estimate based on ${m.monthly_leads} quote requests a month at full visibility, an average job of ${money(m.job_value)} and a ${m.close_rate}% close rate. Spots in the top 3 count as won, ranks 4 to 10 as half won. Actual results vary.</p></div>`;
+   <p style="margin:8px 0 0;font-size:12.5px;color:#5b6068">Estimate based on ${m.monthly_leads} quote requests a month at full visibility, an average job of ${money(m.job_value)} and a ${m.close_rate}% close rate. Spots in the top 3 count as won, ranks 4 to 10 as half won${m.weighted_by_people ? ', and busier, more populated spots count for more' : ''}. Actual results vary.</p></div>`;
  }
  function changeCard() {
   const H = d.history; if (H.length < 2) return '<div class="card"><b>First report</b><br><small>Changes will show here after the next scan.</small></div>';
@@ -64,6 +71,7 @@
  const head = `<header>${d.brand.logo ? `<img src="${esc(d.brand.logo)}" alt="">` : ''}<b>${esc(d.brand.name || 'Local ranking report')}</b></header>`;
  app.innerHTML = `${head}<h1>${esc(d.business.name)}</h1><p class="sub">${esc(d.business.address)}<br>“${esc(d.keyword)}” on ${esc(d.platform)} · scanned ${new Date(L.created).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}</p>
   ${demo ? '<div class="notice">Sample data: these rankings are illustrative, not real search results.</div>' : ''}
+  ${reachCard()}
   ${meterCard()}
   ${changeCard()}
   <div class="card"><div class="stats"><div><small>Average rank</small><b>${L.avg ?? '–'}</b></div><div><small>Top-3 coverage</small><b>${L.top3 == null ? '–' : L.top3 + '%'}</b></div><div><small>Spots where found</small><b>${L.found}/${L.total}</b></div></div></div>
