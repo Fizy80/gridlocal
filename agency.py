@@ -16,6 +16,7 @@ import time
 
 import density
 import extras
+import provider
 import verification
 
 MAX_SCHEDULES = 25
@@ -266,7 +267,7 @@ def list_reports(handler, c, account):
         b = c.execute('SELECT name FROM businesses WHERE id=? AND account_id=?', (r['business_id'], aid)).fetchone()
         out.append({'token': tok, 'business_name': b['name'] if b else '(deleted location)', 'keyword': r['keyword'], 'platform': r['platform'], 'created': r['created']})
     # Keyword/platform combinations the account has scanned, to build links from.
-    combos = [dict(r) for r in c.execute("SELECT s.business_id, b.name AS business_name, s.keyword, s.platform, COUNT(*) AS scans FROM scans s JOIN businesses b ON b.id=s.business_id WHERE s.account_id=? AND s.status IN ('complete','partial') GROUP BY s.business_id, b.name, s.keyword, s.platform ORDER BY MAX(s.created) DESC LIMIT 60", (aid,)).fetchall()]
+    combos = [dict(r) for r in c.execute("SELECT s.business_id, b.name AS business_name, s.keyword, s.platform, COUNT(*) AS scans FROM scans s JOIN businesses b ON b.id=s.business_id WHERE s.account_id=? AND s.keyword NOT LIKE 'Prospecting:%' AND s.status IN ('complete','partial') GROUP BY s.business_id, b.name, s.keyword, s.platform ORDER BY MAX(s.created) DESC LIMIT 60", (aid,)).fetchall()]
     return handler.respond({'reports': out, 'combos': combos, 'brand': get_brand(c, aid)})
 
 
@@ -399,7 +400,7 @@ def alerts(handler, c, account):
     aid = account['id']
     rules = _mutes(c, aid)
     out = []
-    for combo in c.execute("SELECT s.business_id, b.name AS business_name, s.keyword, s.platform FROM scans s JOIN businesses b ON b.id=s.business_id WHERE s.account_id=? AND s.status IN ('complete','partial') GROUP BY s.business_id, b.name, s.keyword, s.platform ORDER BY MAX(s.created) DESC LIMIT 40", (aid,)).fetchall():
+    for combo in c.execute("SELECT s.business_id, b.name AS business_name, s.keyword, s.platform FROM scans s JOIN businesses b ON b.id=s.business_id WHERE s.account_id=? AND s.keyword NOT LIKE 'Prospecting:%' AND s.status IN ('complete','partial') GROUP BY s.business_id, b.name, s.keyword, s.platform ORDER BY MAX(s.created) DESC LIMIT 40", (aid,)).fetchall():
         rows = c.execute("SELECT created, results, mode FROM scans WHERE account_id=? AND business_id=? AND keyword=? AND platform=? AND status IN ('complete','partial') ORDER BY created DESC LIMIT 2",
                          (aid, combo['business_id'], combo['keyword'], combo['platform'])).fetchall()
         if len(rows) < 2:
@@ -682,6 +683,122 @@ def density_view(handler, c, account, query):
                             'people_per_home': density.PEOPLE_PER_HOME, 'source': 'WorldPop 100 m population estimates (2025). Homes are an estimate: people divided by %s.' % density.PEOPLE_PER_HOME})
 
 
+def review_velocity(handler, c, account, query):
+    """Review gains per listing between scans of one series. Needs scans that recorded review counts (Google Maps scans from 12/27)."""
+    aid = account['id']
+    q = lambda k: (query.get(k) or [''])[0]
+    b = c.execute('SELECT id, name FROM businesses WHERE id=? AND account_id=?', (q('business_id'), aid)).fetchone()
+    if not b:
+        return handler.respond({'error': 'Location not found.'}, 404)
+    rows = c.execute("SELECT created, results, mode FROM scans WHERE account_id=? AND business_id=? AND keyword=? AND platform=? AND status IN ('complete','partial') ORDER BY created LIMIT 40",
+                     (aid, b['id'], q('keyword'), q('platform') or 'google_maps')).fetchall()
+    series = {}
+    for r in rows:
+        seen = {}
+        for p in json.loads(r['results']):
+            for x in p.get('competitors') or []:
+                if x.get('reviews') is None or not x.get('name'):
+                    continue
+                key = (b['name'], True) if x.get('target') else (x['name'], False)
+                seen[key] = max(seen.get(key, 0), int(x['reviews']))
+        for (name, mine), n in seen.items():
+            series.setdefault((name, mine), []).append((r['created'], n))
+    out = []
+    for (name, mine), pts in series.items():
+        if len(pts) < 2:
+            continue
+        t0 = dt.datetime.fromisoformat(pts[0][0]); t1 = dt.datetime.fromisoformat(pts[-1][0])
+        days = max((t1 - t0).total_seconds() / 86400, 0.01)
+        gain = pts[-1][1] - pts[0][1]
+        per30 = gain / days * 30
+        biggest = max((pts[i + 1][1] - pts[i][1] for i in range(len(pts) - 1)), default=0)
+        flag = None
+        if gain >= 30 and per30 >= 30:
+            flag = 'Unusually fast: 30 or more new reviews in a month can look unnatural and may be filtered out.'
+        elif gain < 0:
+            flag = 'Reviews dropped. Google may have removed some.'
+        out.append({'name': name, 'you': mine, 'first': pts[0][1], 'last': pts[-1][1], 'gain': gain, 'days': round(days, 1), 'per_30_days': round(per30, 1), 'biggest_jump': biggest, 'flag': flag, 'series': [n for _, n in pts]})
+    out.sort(key=lambda x: (not x['you'], -x['per_30_days']))
+    return handler.respond({'listings': out[:12], 'scans': len(rows), 'sample': any(r['mode'] != 'live' for r in rows)})
+
+
+# ---------------------------------------------------------------- Prospecting map
+
+def _score_prospect(x, niche):
+    """Weak-profile signals for a listing ranking on pages 2-3 (rank 11+). More points means an easier pitch."""
+    why, score = [], 0
+    rank = x.get('rank') or 0
+    if rank >= 11:
+        score += 2; why.append(f"Ranks #{rank}, on page {1 + (rank - 1) // 10} of the results, so most local customers never see it.")
+    if x.get('claimed') is False:
+        score += 3; why.append('The Google profile looks unclaimed, so nobody is managing it.')
+    if not x.get('website'):
+        score += 2; why.append('No website is linked to the profile, which costs trust and clicks.')
+    rev = x.get('reviews')
+    if rev is not None and rev >= 15 and rank >= 11:
+        score += 2; why.append(f'It already has {rev} reviews, so the business is real and active but under-ranked.')
+    elif rev is not None and rev < 10:
+        score += 1; why.append(f'Only {rev} reviews: a review campaign would help quickly.')
+    if x.get('rating') is not None and x['rating'] < 4.2:
+        score += 1; why.append(f"Rating is {x['rating']}. Replying to reviews and asking happy customers for new ones would lift it.")
+    words = [w for w in re.findall(r'[a-z]+', niche.lower()) if len(w) >= 4]
+    cat = (x.get('category') or '').lower()
+    if words and cat and not any(w[:5] in cat for w in words):
+        score += 1; why.append(f"Main category is “{x['category']}”, which does not obviously match “{niche}”.")
+    return score, why
+
+
+def prospects(handler, c, account, data):
+    srv = _srv(handler)
+    aid = account['id']
+    niche = srv.text_field(data, 'niche', 3, 80)
+    b = c.execute('SELECT * FROM businesses WHERE id=? AND account_id=?', (data.get('business_id'), aid)).fetchone()
+    if not b:
+        return handler.respond({'error': 'Pick a saved location to search around.'}, 404)
+    units = srv.scan_units('google_maps', 1)
+    admin = srv.is_admin(account['email'])
+    live = bool(srv.live_allowed(account) and srv.platform_ready('google_maps', account) and provider.configured() and not verification.gate(c, account, admin))
+    now = dt.datetime.now(dt.timezone.utc).isoformat()
+    if live:
+        if not admin:
+            left = srv.credit_status(c, account, _month_credits(c, aid))['left']
+            if units > left:
+                return handler.respond({'error': f'A prospecting search uses {units} credits and you have {left:,} left. Buy credits first. Nothing was charged.'}, 402)
+            blocked = extras.check_scan_allowed(handler, c, account, 'google_maps', 1)
+            if blocked:
+                return handler.respond({'error': blocked}, 429)
+        point = {'row': 0, 'col': 0, 'lat': b['lat'], 'lng': b['lng']}
+        try:
+            res = provider.lookup_google_maps(point, niche, '', 40)
+        except provider.ProviderError as e:
+            return handler.respond({'error': e.message + ' Nothing was charged.'}, 502)
+        comps = res['competitors']
+        sid = secrets.token_hex(16)
+        row = {**point, 'rank': None, 'competitors': comps, 'status': 'complete'}
+        c.execute('INSERT INTO scans(id,account_id,business_id,created,keyword,size,spacing,credits,mode,results,status,center_lat,center_lng,platform,cost) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                  (sid, aid, b['id'], now, 'Prospecting: ' + niche, 1, 0.0, units, 'live', json.dumps([row]), 'complete', b['lat'], b['lng'], 'google_maps', res.get('cost') or 0))
+        c.commit()
+        charged = units
+    else:
+        h = lambda n: int(hashlib.sha256((niche + str(n)).encode()).hexdigest()[:6], 16)
+        comps = [{'name': f'Sample {niche.title()} {chr(65 + i % 26)}{i // 26 or ""}', 'rank': i + 1, 'address': f'{100 + i} Sample St, {b["address"].split(",")[-1].strip() or "Sample City"}',
+                  'rating': round(3.4 + (h(i) % 16) / 10, 1), 'reviews': h(i + 7) % 90, 'category': niche.title() if i % 4 else 'Service establishment',
+                  'claimed': h(i + 3) % 5 != 0, 'website': None if h(i + 5) % 4 == 0 else 'https://example.test'} for i in range(30)]
+        charged = 0
+    out = []
+    mine = (b['name'] or '').lower()
+    for x in comps:
+        if (x.get('name') or '').lower() == mine or not x.get('name'):
+            continue
+        score, why = _score_prospect(x, niche)
+        if score >= 3:
+            out.append({'name': x['name'], 'rank': x.get('rank'), 'address': x.get('address'), 'rating': x.get('rating'), 'reviews': x.get('reviews'), 'category': x.get('category'),
+                        'website': x.get('website'), 'claimed': x.get('claimed'), 'score': score, 'why': why})
+    out.sort(key=lambda x: (-x['score'], x['rank'] or 999))
+    return handler.respond({'niche': niche, 'around': b['name'], 'address': b['address'], 'searched': len(comps), 'prospects': out[:40], 'sample': not live, 'credits_charged': charged,
+                            'note': 'Details such as claimed status, reviews and website are only returned for the top 40 listings.' if live else 'Sample listings: real prospecting needs real scans, which open to customers later.'})
+
+
 # ---------------------------------------------------------------- routing (called from extras.handle_get / handle_post)
 
 def handle_get(handler, c, account, path):
@@ -699,9 +816,9 @@ def handle_get(handler, c, account, path):
         list_reports(handler, c, account)
     elif path == '/api/agency/alerts':
         alerts(handler, c, account)
-    elif path in ('/api/agency/xray', '/api/agency/radius-plan', '/api/agency/revenue', '/api/agency/density'):
+    elif path in ('/api/agency/xray', '/api/agency/radius-plan', '/api/agency/revenue', '/api/agency/density', '/api/agency/reviews'):
         from urllib.parse import parse_qs, urlparse
-        {'/api/agency/xray': xray, '/api/agency/radius-plan': radius_plan, '/api/agency/revenue': revenue_get, '/api/agency/density': density_view}[path](handler, c, account, parse_qs(urlparse(handler.path).query))
+        {'/api/agency/xray': xray, '/api/agency/radius-plan': radius_plan, '/api/agency/revenue': revenue_get, '/api/agency/density': density_view, '/api/agency/reviews': review_velocity}[path](handler, c, account, parse_qs(urlparse(handler.path).query))
     elif path == '/api/agency/competitors':
         competitors(handler, c, account, __import__('urllib.parse', fromlist=['x']).parse_qs(__import__('urllib.parse', fromlist=['x']).urlparse(handler.path).query))
     else:
@@ -718,7 +835,7 @@ def handle_post(handler, c, account, aid, path, data):
         return True
     routes = {'/api/agency/schedules': create_schedule, '/api/agency/schedules/update': update_schedule, '/api/agency/schedules/run': run_now,
               '/api/agency/brand': save_brand, '/api/agency/reports': create_report, '/api/agency/reports/revoke': revoke_report,
-              '/api/agency/revenue': revenue_save, '/api/agency/alerts/mute': lambda h, c, a, d: mute(h, c, a, d, True), '/api/agency/alerts/unmute': lambda h, c, a, d: mute(h, c, a, d, False)}
+              '/api/agency/revenue': revenue_save, '/api/agency/prospects': prospects, '/api/agency/alerts/mute': lambda h, c, a, d: mute(h, c, a, d, True), '/api/agency/alerts/unmute': lambda h, c, a, d: mute(h, c, a, d, False)}
     fn = routes.get(path)
     if not fn:
         return None

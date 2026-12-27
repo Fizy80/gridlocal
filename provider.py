@@ -111,7 +111,7 @@ def _profile(item):
     return {k: v for k, v in out.items() if v not in (None, [], '')}
 
 
-def parse_maps(task, result, place_id):
+def parse_maps(task, result, place_id, profile_top=10):
     """Google Maps. The exact listing is matched by Google place ID (ChIJ...) or, when that is what was saved, by feature ID (0x...:0x...)."""
     competitors = []
     rank = None
@@ -126,7 +126,7 @@ def parse_maps(task, result, place_id):
         competitors.append({'name': item.get('title') or 'Unnamed listing', 'rank': position, 'target': target,
                             'place_id': item.get('place_id'), 'feature_id': item.get('feature_id'),
                             'address': item.get('address'), 'lat': item.get('latitude'), 'lng': item.get('longitude'),
-                            **(_profile(item) if position <= 10 or target else {})})
+                            **(_profile(item) if position <= profile_top or target else {})})
         if target and rank is None:
             rank = position
     return {'rank': rank, 'competitors': competitors, 'cost': cost_of(task), 'status': 'complete', 'depth': 100}
@@ -188,7 +188,7 @@ def parse_ai(task, result, business):
             'answer': answer[:ANSWER_CHARS] or 'Google did not show an AI answer for this search at this location.'}
 
 
-def lookup_google_maps(point, keyword, place_id):
+def lookup_google_maps(point, keyword, place_id, profile_top=10):
     # search_this_area=False: with True the provider returns only listings inside the ~1 km map window around the point
     # (often 0-3 businesses), so a service-area business shows as not found. False gives the full ranked list for that location.
     task, result = post('/v3/serp/google/maps/live/advanced',
