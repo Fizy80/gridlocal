@@ -63,7 +63,7 @@
   <span class="eyebrow">Grid-to-Action local SEO</span>
   <h1>Don't just see the gaps. <em>Close them.</em></h1>
   <p class="lead">Gridlocal scans your Google Maps, Apple Maps and Google AI rankings from a grid of points around your business. Then it turns every weak spot into a clear next step: which area to expand into, why a rival is ahead, and what to fix first.</p>
-  <div class="lp-cta"><button class="primary" data-lp="start">Choose a plan</button><button class="secondary" data-lp="explore">Explore with sample data</button></div>
+  <div class="lp-cta"><button class="primary" data-lp="start">Choose a plan</button></div>
   <form id="lp-hero-form" class="lp-tryform lp-hero-try"><label>Your business<input id="lp-hero-name" maxlength="60" placeholder="Maple Street Plumbing" autocomplete="off"></label><label>Search customers use<input id="lp-hero-kw" maxlength="60" placeholder="plumber near me" autocomplete="off"></label><button class="primary" type="submit">See it on my business</button></form>
   <p class="lp-fine">Free sample scan, no sign-up. Sample data made up from what you type.</p>
   <p class="lp-fine" id="lp-from">Plans billed monthly or annually. All prices in USD.</p></div>
@@ -89,7 +89,7 @@
     <p class="lp-fine">Areas are ranked by how many homes and people live there, so you start where it pays most.</p></div></div>
   <div class="gta-more"><div><b>Homes reached</b><span>How many homes you show up for in the top 3, and where the biggest untapped areas are.</span></div><div><b>Revenue-lost meter</b><span>Turns missed spots into an estimated dollar figure from your own job value.</span></div><div><b>Profile consistency</b><span>Alerts you when your phone, address or hours stop matching your website.</span></div><div><b>Client-ready reports</b><span>White-label report links with change since last report, in your branding.</span></div></div>
   <p class="lp-fine" style="margin-top:14px">Grid-to-Action tools are part of the Agency plan, free to use with no extra credits. Every plan includes the grid scans and heatmaps.</p>
-  <div class="lp-cta" style="margin-top:14px"><button class="primary" data-lp="start">Choose a plan</button><button class="secondary" data-lp="explore">Explore with sample data</button></div></div></section>
+  <div class="lp-cta" style="margin-top:14px"><button class="primary" data-lp="start">Choose a plan</button></div></div></section>
 
  <section class="lp-sec alt" id="lp-ba"><div class="lp-wrap"><span class="eyebrow">What your client sees</span><h2>Before and after, in one report</h2>
   <p class="lp-sub">Each client report shows the change since the last one, so the work you do is easy to see. Fictional business, sample data.</p>
@@ -122,9 +122,9 @@
   <p class="lp-fine" style="margin-top:14px" id="lp-rates"></p></div></section>
  <section class="lp-sec" id="lp-faq"><div class="lp-wrap lp-faq" style="max-width:820px"><span class="eyebrow">Questions</span><h2>Good to know</h2>
   <details><summary>What is a credit?</summary><p id="lp-credit-faq">Credits pay for scan points. Each grid point you scan uses credits, and the exact cost is shown before you run a scan.</p></details>
-  <details><summary>Is there a free plan?</summary><p>No, every plan is paid, and you pay securely with Stripe right after creating your account. You can look around first with the sample scan on this page or the sample-data explorer, no card needed.</p></details>
+  <details><summary>Is there a free plan?</summary><p>No, every plan is paid, and you pay securely with Stripe right after creating your account. You can look around first with the sample scan on this page, no card needed.</p></details>
   <details><summary>Can I change or cancel my plan?</summary><p>Yes. Upgrade, switch between monthly and annual billing, or manage your subscription from the billing portal at any time.</p></details>
-  <details><summary>Is the scan data real?</summary><p id="lp-real-faq">The sample explorer uses clearly labeled sample scans.</p></details>
+  <details><summary>Is the scan data real?</summary><p id="lp-real-faq">The sample scans on this page are clearly labeled as made-up data.</p></details>
   <details><summary>Which platforms can I scan?</summary><p>Google Maps, Apple Maps, Google AI Mode and Google AI Overviews. ChatGPT and Gemini are coming soon.</p></details>
   <details><summary>How is annual billing priced?</summary><p>Annual plans cost 20% less than paying monthly. Credits are still added every month.</p></details></div></section>
  <section class="lp-wrap"><div class="lp-final"><h2>Know where you stand in every neighborhood</h2><p>Pick a plan and your workspace is ready in a minute.</p><div class="lp-cta" style="justify-content:center"><button class="primary" style="background:var(--orange)" data-lp="start">Choose a plan</button><button class="secondary" data-lp="signin">Sign in</button></div></div></section>
@@ -178,7 +178,7 @@
    renderTry();
    const lo = Math.min(...Object.values(cfg.plans).map(p => p.annual_monthly)); $('lp-from').textContent = `Plans from ${money(lo)} a month when billed annually. All prices in USD.`;
    $('lp-rates').textContent = `Map scans use ${r.google_maps || 2} credits per point, AI scans ${r.ai_mode || 4}. A 7 × 7 map scan has 49 points.`;
-   $('lp-real-faq').textContent = cfg.real_scans ? 'Yes. Every plan runs real ranking checks at every grid point. The sample explorer uses clearly labeled sample scans.' : 'Right now every scan uses clearly labeled sample data while real-data scanning for customers is being switched on. Plans and credits work the same way.';
+   $('lp-real-faq').textContent = cfg.real_scans ? 'Yes. Every plan runs real ranking checks at every grid point. The sample scans on this page are clearly labeled as made-up data.' : 'Right now every scan uses clearly labeled sample data while real-data scanning for customers is being switched on. Plans and credits work the same way.';
    $('lp-credit-faq').textContent = `Credits pay for scan points. A Google Maps or Apple Maps point uses ${r.google_maps || 2} credits and a Google AI point uses ${r.ai_mode || 4}. A 7 × 7 map scan is 49 points, so ${49 * (r.google_maps || 2)} credits, and the exact cost is shown before you run it. Plan credits renew every month.`;
    $('lp-platforms').innerHTML = Object.values(cfg.platforms || {}).map(p => `<span class="lp-chip">${E(p.name)}${p.live ? '' : '<small>COMING SOON</small>'}</span>`).join('');
   }
@@ -226,7 +226,6 @@
   const a = b.dataset.lp;
   if (a === 'signin') showForm(false);
   else if (a === 'start') { document.getElementById('lp-pricing').scrollIntoView({ behavior: 'smooth' }); }
-  else if (a === 'explore') { b.disabled = true; baseApi.call(window, 'demo', {}).then(() => enter()).catch(err => toast(err.message)).finally(() => { b.disabled = false; }); }
  });
  // "Change" in the sign-up form goes back to the pricing section; the brand link goes back to the homepage.
  document.addEventListener('click', e => {
