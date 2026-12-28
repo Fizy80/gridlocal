@@ -181,14 +181,16 @@
   const rk = r > 20 ? '20+' : '#' + r, say = p => p.named ? `named in ${AI[p.k].label}` : `not named in ${AI[p.k].label}`;
   return `<div class="lp-card gta-gap"><b>Maps vs AI gap</b><p>At the selected point you rank <b>${rk}</b> on Maps, ${say(parts[0])} and ${say(parts[1])}. Across the grid, ${parts[0].gap} points are top 3 on Maps but not named in AI Mode, and ${parts[1].gap} in AI Overviews. Those are places where a Maps win is not carrying over to AI answers. Sample data.</p></div>`;
  }
- const MAPS_TOP = ['Local rival A', 'Local rival B', 'Local rival C', 'YOU', 'Local rival D'];
- function mapsDraw() {
+  function mapsDraw() {
   const all2 = GRID.flat(), t3 = all2.filter(r => r <= 3).length, [x, y] = aiSel, r = GRID[y][x];
   $('ai-cap').textContent = 'Google Maps · “' + aiKw + '”' + (aiCity ? ' · ' + aiCity : '');
   $('ai-grid').innerHTML = GRID.flatMap((row, yy) => row.map((v, xx) => `<i role="button" tabindex="0" data-ax="${xx}" data-ay="${yy}" class="${cls(v)}${xx === x && yy === y ? ' sel' : ''}">${v > 20 ? '20+' : v}</i>`)).join('');
   $('ai-legend').innerHTML = '<span style="--c:#3fcf8e">Rank 1–3</span><span style="--c:#a8d94a">4–7</span><span style="--c:#f6cf4d">8–10</span><span style="--c:#ef6a5e">11+</span>';
-  const list = MAPS_TOP.filter(n => n !== 'YOU'); list.splice(Math.min(r, 5) - 1, 0, 'YOU');
-  $('ai-answer').innerHTML = `<span class="eyebrow">Sample map results at this point</span><p class="gta-q">“${E(aiKw)}”${inCity()}</p><ol class="gta-ans" style="margin:0;padding-left:30px">${list.slice(0, 5).map(n => n === 'YOU' ? `<li><mark>${E(aiName)}</mark> (you)</li>` : `<li>${n}</li>`).join('')}</ol><p style="margin:10px 0 4px"><span class="lp-tag"${r <= 3 ? '' : ' style="background:#ef6a5e"'}>You rank ${r > 20 ? '20+' : '#' + r} here</span></p><div class="lp-stats" style="margin-top:12px"><div><span>Top 3 coverage</span><strong>${Math.round(100 * t3 / 49)}%</strong></div><div><span>Average rank</span><strong>${avg}</strong></div></div><p class="lp-fine" style="margin-top:8px">Maps gives a rank at every point. Sample data.</p>`;
+  const rv = i => 'Local rival ' + String.fromCharCode(64 + ((i - 1) % 26) + 1), row = (pos, n) => n === 'YOU' ? `<li value="${pos}"><mark>${E(aiName)}</mark> (you)</li>` : `<li value="${pos}">${n}</li>`;
+  let rows = [];
+  if (r > 20) { rows = [1, 2, 3].map(i => row(i, rv(i))); rows.push('<li class="lp-fine" style="list-style:none;margin-left:-30px">… 17 more businesses ranked above you …</li>', '<li class="lp-fine" style="list-style:none;margin-left:-30px"><mark>' + E(aiName) + '</mark> is not in the top 20 here</li>'); }
+  else { const pos = i => i < r ? rv(i) : i === r ? 'YOU' : rv(i - 1), shown = [], add = i => { if (i >= 1 && i <= 20 && !shown.includes(i)) shown.push(i); }; if (r <= 6) for (let i = 1; i <= r + 2; i++) add(i); else { [1, 2, 3, r - 1, r, r + 1, r + 2].forEach(add); } shown.sort((p, q) => p - q); shown.forEach((i, k) => { if (k && i - shown[k - 1] > 1) rows.push(`<li class="lp-fine" style="list-style:none;margin-left:-30px">… ${i - shown[k - 1] - 1} more …</li>`); rows.push(row(i, pos(i))); }); }
+  $('ai-answer').innerHTML = `<span class="eyebrow">Sample map results at this point</span><p class="gta-q">“${E(aiKw)}”${inCity()}</p><ol class="gta-ans" style="margin:0;padding-left:30px">${rows.join('')}</ol><p style="margin:10px 0 4px"><span class="lp-tag"${r <= 3 ? '' : ' style="background:#ef6a5e"'}>You rank ${r > 20 ? '20+' : '#' + r} here</span></p><div class="lp-stats" style="margin-top:12px"><div><span>Top 3 coverage</span><strong>${Math.round(100 * t3 / 49)}%</strong></div><div><span>Average rank</span><strong>${avg}</strong></div></div><p class="lp-fine" style="margin-top:8px">Maps gives a rank at every point. Sample data.</p>`;
  }
  function aiDraw() {
   (aiKey === 'maps' ? mapsDraw : aiDraw2)();
