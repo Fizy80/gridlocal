@@ -16,6 +16,20 @@
  const cells = GRID.flatMap((row, y) => row.map((r, x) => `<i class="${cls(r)}${x === 3 && y === 3 ? ' me' : ''}">${r > 20 ? '20+' : r}</i>`)).join('');
  const all = GRID.flat(), avg = (all.reduce((a, b) => a + b, 0) / all.length).toFixed(1), top3 = Math.round(100 * all.filter(r => r <= 3).length / all.length);
 
+ const BEFORE = GRID.flat().map(r => Math.min(22, Math.round(r * 1.6 + 1))), AFTER = GRID.flat();
+ const stat = g => [(g.reduce((a, b) => a + b, 0) / g.length).toFixed(1), Math.round(100 * g.filter(r => r <= 3).length / g.length)];
+ const [bAvg, bTop] = stat(BEFORE), [aAvg, aTop] = stat(AFTER), better = BEFORE.filter((v, i) => AFTER[i] < v).length;
+ // Interactive Grid-to-Action sample: each spot maps to a made-up area and a checklist.
+ const AREAS = [['Northgate', 'Northwest'], ['Northgate', 'Northside'], ['Northgate', 'Northeast'], ['Westgate', 'Westside'], ['Central', 'Centre'], ['Eastgate', 'Eastside'], ['Southgate', 'Southwest'], ['Southgate', 'Southside'], ['Eastgate', 'Southeast']];
+ function gtaAct(x, y) {
+  const r = GRID[y][x], zx = x < 2 ? 0 : x > 4 ? 2 : 1, zy = y < 2 ? 0 : y > 4 ? 2 : 1, area = AREAS[zy * 3 + zx][0];
+  const homes = (1000 + ((x * 7 + y * 13) % 9) * 380).toLocaleString('en-US');
+  if (r <= 3) return `<div class="gta-task"><b>${area} · rank ${r}</b> <span class="lp-tag" style="background:#d8f3e5;color:#16623f">Winning</span><ul><li>Keep reviews coming in here</li><li>Watch for a rival closing the gap</li></ul></div>`;
+  const high = r > 10;
+  const tasks = [`Publish a service page for ${area}`, 'Link it from your home page and Maps profile', `Ask 5 ${area} customers for reviews`];
+  if (r > 7) tasks.push(r > 15 ? 'Match phone and hours on your site and Google' : 'Add 20 photos from jobs in the area');
+  return `<div class="gta-task"><b>${area} · rank ${r > 20 ? '20+' : r} · ${homes} homes</b> <span class="lp-tag"${high ? '' : ' style="background:#e9e6df;color:#444"'}>${high ? 'High priority' : 'Medium'}</span><ul>${tasks.map(t => `<li>${t}</li>`).join('')}</ul></div>`;
+ }
  // Sample generator for the "try it" demo: deterministic from the typed text, strongest near the centre. Runs in the browser, costs nothing.
  const seedOf = str => { let h = 2166136261; for (const ch of str.toLowerCase()) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
  const rng = seed => () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -59,20 +73,27 @@
   <p class="lp-sub">Most rank trackers stop at the heatmap. Gridlocal goes on to tell you what to do about it. Here is how one weak spot becomes a plan. Fictional business, sample data.</p>
   <div class="gta-flow">
    <div class="lp-card gta-col"><span class="gta-n">1 · See it</span><h3>The grid shows where you lose</h3>
-    <div class="lp-map gta-mini">${GRID.flatMap((row, y) => row.map((r, x) => `<i class="${cls(r)}${x === 6 && y === 6 ? ' gta-hot' : ''}">${r > 20 ? '20+' : r}</i>`)).join('')}</div>
-    <p class="lp-fine">Strong in the middle, weak in the south-east corner. That corner is where the next customers are.</p></div>
+    <div class="lp-map gta-mini">${GRID.flatMap((row, y) => row.map((r, x) => `<i role="button" tabindex="0" data-gx="${x}" data-gy="${y}" class="${cls(r)}${x === 6 && y === 6 ? ' gta-hot sel' : ''}">${r > 20 ? '20+' : r}</i>`)).join('')}</div>
+    <p class="lp-fine"><b>Click any spot.</b> Strong in the middle, weak toward the edges. The edges are where the next customers are.</p></div>
    <div class="gta-arrow" aria-hidden="true">→</div>
    <div class="lp-card gta-col"><span class="gta-n">2 · Understand it</span><h3>Why is a rival ahead there?</h3>
     <table class="gta-tbl"><tr><th></th><th>You</th><th>#1 there</th></tr><tr><td>Reviews</td><td>86</td><td><b>214</b></td></tr><tr><td>Rating</td><td>4.6</td><td>4.8</td></tr><tr><td>Photos</td><td>12</td><td><b>96</b></td></tr><tr><td>Keyword in name</td><td>No</td><td>Yes</td></tr><tr><td>Page they send to</td><td>Home</td><td><b>Local page</b></td></tr></table>
     <p class="lp-fine">Competitor X-ray compares you to the top 3 at any spot and says what is different in plain English.</p></div>
    <div class="gta-arrow" aria-hidden="true">→</div>
-   <div class="lp-card gta-col"><span class="gta-n">3 · Act on it</span><h3>Your radius-expansion plan</h3>
-    <div class="gta-task"><b>Eastgate · 3,100 homes</b> <span class="lp-tag">High priority</span><ul><li>Publish an Eastgate service page</li><li>Link it from your home page and Maps profile</li><li>Ask 5 Eastgate customers for reviews</li></ul></div>
-    <div class="gta-task"><b>Riverside · 1,400 homes</b> <span class="lp-tag" style="background:#e9e6df;color:#444">Medium</span><ul><li>Match phone and hours on your site and Google</li><li>Add 20 photos from jobs in the area</li></ul></div>
+   <div class="lp-card gta-col"><span class="gta-n">3 · Act on it</span><h3 id="gta-title">Your radius-expansion plan</h3>
+    <div id="gta-act"></div>
     <p class="lp-fine">Areas are ranked by how many homes and people live there, so you start where it pays most.</p></div></div>
   <div class="gta-more"><div><b>Homes reached</b><span>How many homes you show up for in the top 3, and where the biggest untapped areas are.</span></div><div><b>Revenue-lost meter</b><span>Turns missed spots into an estimated dollar figure from your own job value.</span></div><div><b>Profile consistency</b><span>Alerts you when your phone, address or hours stop matching your website.</span></div><div><b>Client-ready reports</b><span>White-label report links with change since last report, in your branding.</span></div></div>
   <p class="lp-fine" style="margin-top:14px">Grid-to-Action tools are part of the Agency plan, free to use with no extra credits. Every plan includes the grid scans and heatmaps.</p>
   <div class="lp-cta" style="margin-top:14px"><button class="primary" data-lp="start">Choose a plan</button><button class="secondary" data-lp="explore">Explore with sample data</button></div></div></section>
+
+ <section class="lp-sec alt" id="lp-ba"><div class="lp-wrap"><span class="eyebrow">What your client sees</span><h2>Before and after, in one report</h2>
+  <p class="lp-sub">Each client report shows the change since the last one, so the work you do is easy to see. Fictional business, sample data.</p>
+  <div class="gta-ba">
+   <div class="lp-card"><span class="gta-n">Before · January</span><div class="lp-map gta-mini">${BEFORE.map(v => `<i class="${cls(v)}">${v > 20 ? '20+' : v}</i>`).join('')}</div><div class="lp-stats"><div><span>Average rank</span><strong>${bAvg}</strong></div><div><span>Top 3 coverage</span><strong>${bTop}%</strong></div></div></div>
+   <div class="gta-arrow" aria-hidden="true">→</div>
+   <div class="lp-card"><span class="gta-n">After · 90 days of actions</span><div class="lp-map gta-mini">${AFTER.map(v => `<i class="${cls(v)}">${v > 20 ? '20+' : v}</i>`).join('')}</div><div class="lp-stats"><div><span>Average rank</span><strong>${aAvg}</strong></div><div><span>Top 3 coverage</span><strong>${aTop}%</strong></div></div></div></div>
+  <div class="lp-card" style="margin-top:14px"><span class="eyebrow">What changed</span><p style="margin:6px 0 0">Improved in ${better} of 49 spots. Average rank moved from ${bAvg} to ${aAvg}, and top-3 coverage rose from ${bTop}% to ${aTop}%. Biggest gains came in the outer areas where new location pages and reviews were added.</p></div></div></section>
  <section class="lp-sec" id="lp-try"><div class="lp-wrap"><div class="lp-grid2"><div><span class="eyebrow">Try it now</span><h2>See a sample scan for your business</h2>
   <p class="lp-sub">Type your business and a search your customers use. This shows what a Gridlocal scan looks like. It is a sample, not your real ranking.</p>
   <form id="lp-try-form" class="lp-tryform"><label>Business name<input id="lp-try-name" maxlength="60" value="Maple Street Plumbing" autocomplete="off"></label><label>Search keyword<input id="lp-try-kw" maxlength="60" value="plumber near me" autocomplete="off"></label><label>Grid size<select id="lp-try-size"><option value="5">5 × 5</option><option value="7" selected>7 × 7</option><option value="9">9 × 9</option></select></label><button class="primary" type="submit">Show sample scan ↗</button></form></div>
@@ -108,6 +129,10 @@
  root.addEventListener('submit', e => { if (e.target.id === 'lp-try-form') { e.preventDefault(); renderTry(); } });
  root.addEventListener('change', e => { if (e.target.id === 'lp-try-size') renderTry(); });
  renderTry();
+ const gtaShow = c => { root.querySelectorAll('.gta-mini i.sel').forEach(n => n.classList.remove('sel', 'gta-hot')); c.classList.add('sel', 'gta-hot'); $('gta-act').innerHTML = gtaAct(+c.dataset.gx, +c.dataset.gy); };
+ if ($('gta-act')) gtaShow(root.querySelector('[data-gx="6"][data-gy="6"]'));
+ root.addEventListener('click', e => { const c = e.target.closest('[data-gx]'); if (c) gtaShow(c); });
+ root.addEventListener('keydown', e => { const c = e.target.closest && e.target.closest('[data-gx]'); if (c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); gtaShow(c); } });
 
  function plansHtml() {
   if (!cfg) return '<p class="muted">Plans are unavailable right now. Please refresh.</p>';
