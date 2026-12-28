@@ -121,7 +121,7 @@
 
  <section class="lp-sec" id="lp-aisample"><div class="lp-wrap"><span class="eyebrow">AI search, on the same grid</span><h2>Maps and AI search, side by side</h2>
   <p class="lp-sub">The same business, three views. Maps ranks businesses, but AI Mode and AI Overviews write an answer instead of listing them, so Gridlocal checks every grid point for whether your business is named in that answer, and which sources the answer cites. Fictional business, sample data. ChatGPT and Gemini checks are coming soon and are not shown here.</p>
-  <form id="ai-form" class="lp-tryform lp-hero-try" style="margin:16px 0 0"><label>Your business<input id="ai-name" maxlength="60" value="Maple Street Plumbing" autocomplete="off"></label><label>Search customers use<input id="ai-kw" maxlength="60" value="emergency plumber near me" autocomplete="off"></label><button class="primary" type="submit">Update the samples</button></form>
+  <form id="ai-form" class="lp-tryform lp-hero-try" style="margin:16px 0 0"><label>Your business<input id="ai-name" maxlength="60" value="Maple Street Plumbing" autocomplete="off"></label><label>Search customers use<input id="ai-kw" maxlength="60" value="emergency plumber near me" autocomplete="off"></label><label>Your city (optional)<input id="ai-city" maxlength="40" placeholder="Toronto" autocomplete="off"></label><button class="primary" type="submit">Update the samples</button></form>
   <div class="gta-tabs" role="tablist"><button type="button" class="on" data-ai="maps" role="tab">Google Maps</button><button type="button" data-ai="ai_mode" role="tab">Google AI Mode</button><button type="button" data-ai="ai_overviews" role="tab">Google AI Overviews</button></div>
   <div class="gta-ai"><div class="lp-card"><span class="gta-n" id="ai-cap">AI Mode · “emergency plumber near me”</span><div class="lp-map gta-mini" id="ai-grid"></div><div class="lp-legend" id="ai-legend"></div><p class="lp-fine"><b>Click any point</b> to see what Google showed there.</p></div>
    <div class="lp-card" id="ai-answer" aria-live="polite"></div></div>
@@ -165,13 +165,14 @@
    <button class="primary" type="button" data-lp="start">Choose a plan, scan my business</button> <a class="secondary" href="#lp-gta" style="padding:10px 14px;border-radius:99px;display:inline-block">See the plan for a weak spot</a>`;
  });
  // AI sample: AI platforms return an answer, not a rank, so each point is either named in the answer or not.
- let aiName = 'Maple Street Plumbing', aiKw = 'emergency plumber near me';
+ let aiName = 'Maple Street Plumbing', aiKw = 'emergency plumber near me', aiCity = '';
+ const inCity = () => aiCity ? ` in ${E(aiCity)}` : '';
  const AI = {
   ai_mode: { label: 'AI Mode', mask: AIMASK.ai_mode,
-   answer: m => m ? `For “${E(aiKw)}”, these local businesses come up now: <mark>${E(aiName)}</mark> (open now, rated 4.8), Local rival A and Local rival B. Check availability and reviews before you call.` : `For “${E(aiKw)}”, a few local options are Local rival A, Local rival B and Local rival C. Check availability and reviews before you call.`,
+   answer: m => m ? `For “${E(aiKw)}”${inCity()}, these local businesses come up now: <mark>${E(aiName)}</mark> (open now, rated 4.8), Local rival A and Local rival B. Check availability and reviews before you call.` : `For “${E(aiKw)}”${inCity()}, a few local options are Local rival A, Local rival B and Local rival C. Check availability and reviews before you call.`,
    sources: m => m ? ['yourwebsite.example', 'rival-a.example', 'localreviews.example'] : ['rival-a.example', 'rival-b.example', 'localreviews.example'] },
   ai_overviews: { label: 'AI Overviews', mask: AIMASK.ai_overviews,
-   answer: m => m ? `Google’s summary for “${E(aiKw)}”: prices and availability vary by job. <mark>${E(aiName)}</mark> publishes clear pricing and service areas, which makes it easy to compare.` : `Google’s summary for “${E(aiKw)}”: prices and availability vary by job and time of day, so compare two or three local providers.`,
+   answer: m => m ? `Google’s summary for “${E(aiKw)}”${inCity()}: prices and availability vary by job. <mark>${E(aiName)}</mark> publishes clear pricing and service areas, which makes it easy to compare.` : `Google’s summary for “${E(aiKw)}”${inCity()}: prices and availability vary by job and time of day, so compare two or three local providers.`,
    sources: m => m ? ['yourwebsite.example', 'homeadvice.example'] : ['homeadvice.example', 'costguide.example'] }
  };
  let aiKey = 'maps', aiSel = [3, 3];
@@ -183,11 +184,11 @@
  const MAPS_TOP = ['Local rival A', 'Local rival B', 'Local rival C', 'YOU', 'Local rival D'];
  function mapsDraw() {
   const all2 = GRID.flat(), t3 = all2.filter(r => r <= 3).length, [x, y] = aiSel, r = GRID[y][x];
-  $('ai-cap').textContent = 'Google Maps · “' + aiKw + '”';
+  $('ai-cap').textContent = 'Google Maps · “' + aiKw + '”' + (aiCity ? ' · ' + aiCity : '');
   $('ai-grid').innerHTML = GRID.flatMap((row, yy) => row.map((v, xx) => `<i role="button" tabindex="0" data-ax="${xx}" data-ay="${yy}" class="${cls(v)}${xx === x && yy === y ? ' sel' : ''}">${v > 20 ? '20+' : v}</i>`)).join('');
   $('ai-legend').innerHTML = '<span style="--c:#3fcf8e">Rank 1–3</span><span style="--c:#a8d94a">4–7</span><span style="--c:#f6cf4d">8–10</span><span style="--c:#ef6a5e">11+</span>';
   const list = MAPS_TOP.filter(n => n !== 'YOU'); list.splice(Math.min(r, 5) - 1, 0, 'YOU');
-  $('ai-answer').innerHTML = `<span class="eyebrow">Sample map results at this point</span><p class="gta-q">“${E(aiKw)}”</p><ol class="gta-ans" style="margin:0;padding-left:30px">${list.slice(0, 5).map(n => n === 'YOU' ? `<li><mark>${E(aiName)}</mark> (you)</li>` : `<li>${n}</li>`).join('')}</ol><p style="margin:10px 0 4px"><span class="lp-tag"${r <= 3 ? '' : ' style="background:#ef6a5e"'}>You rank ${r > 20 ? '20+' : '#' + r} here</span></p><div class="lp-stats" style="margin-top:12px"><div><span>Top 3 coverage</span><strong>${Math.round(100 * t3 / 49)}%</strong></div><div><span>Average rank</span><strong>${avg}</strong></div></div><p class="lp-fine" style="margin-top:8px">Maps gives a rank at every point. Sample data.</p>`;
+  $('ai-answer').innerHTML = `<span class="eyebrow">Sample map results at this point</span><p class="gta-q">“${E(aiKw)}”${inCity()}</p><ol class="gta-ans" style="margin:0;padding-left:30px">${list.slice(0, 5).map(n => n === 'YOU' ? `<li><mark>${E(aiName)}</mark> (you)</li>` : `<li>${n}</li>`).join('')}</ol><p style="margin:10px 0 4px"><span class="lp-tag"${r <= 3 ? '' : ' style="background:#ef6a5e"'}>You rank ${r > 20 ? '20+' : '#' + r} here</span></p><div class="lp-stats" style="margin-top:12px"><div><span>Top 3 coverage</span><strong>${Math.round(100 * t3 / 49)}%</strong></div><div><span>Average rank</span><strong>${avg}</strong></div></div><p class="lp-fine" style="margin-top:8px">Maps gives a rank at every point. Sample data.</p>`;
  }
  function aiDraw() {
   (aiKey === 'maps' ? mapsDraw : aiDraw2)();
@@ -196,7 +197,7 @@
  function aiDraw2() {
   $('ai-legend').innerHTML = '<span style="--c:#3fcf8e">Named in the answer</span><span style="--c:#ef6a5e">Not named</span>';
   const cfgA = AI[aiKey], named = GRID.flatMap((row, y) => row.map((r, x) => cfgA.mask(r, x, y)));
-  $('ai-cap').textContent = cfgA.label + ' · “' + aiKw + '”';
+  $('ai-cap').textContent = cfgA.label + ' · “' + aiKw + '”' + (aiCity ? ' · ' + aiCity : '');
   $('ai-grid').innerHTML = GRID.flatMap((row, y) => row.map((r, x) => { const m = cfgA.mask(r, x, y); return `<i role="button" tabindex="0" data-ax="${x}" data-ay="${y}" class="${m ? 'lp-g' : 'lp-r'}${x === aiSel[0] && y === aiSel[1] ? ' sel' : ''}">${m ? '✓' : '–'}</i>`; })).join('');
   const [x, y] = aiSel, m = named[y * 7 + x], n = named.filter(Boolean).length;
   $('ai-answer').innerHTML = `<span class="eyebrow">Sample answer at this point</span><p class="gta-q">“${E(aiKw)}”</p><div class="gta-ans">${cfgA.answer(m)}</div>
@@ -205,7 +206,7 @@
    <div class="lp-stats" style="margin-top:12px"><div><span>Named at</span><strong>${n} of 49</strong></div><div><span>Coverage</span><strong>${Math.round(100 * n / 49)}%</strong></div></div>
    <p class="lp-fine" style="margin-top:8px">Real scans show the answer text and cited sources for every point, and track them over time. Sample data.</p>`;
  }
- root.addEventListener('submit', e => { if (e.target.id !== 'ai-form') return; e.preventDefault(); aiName = ($('ai-name').value || 'Your business').trim().slice(0, 60); aiKw = ($('ai-kw').value || 'near me').trim().slice(0, 60); aiDraw(); });
+ root.addEventListener('submit', e => { if (e.target.id !== 'ai-form') return; e.preventDefault(); aiName = ($('ai-name').value || 'Your business').trim().slice(0, 60); aiKw = ($('ai-kw').value || 'near me').trim().slice(0, 60); aiCity = ($('ai-city').value || '').trim().slice(0, 40); aiDraw(); });
  if ($('ai-grid')) aiDraw();
  root.addEventListener('click', e => { const tb = e.target.closest('[data-ai]'); if (tb) { aiKey = tb.dataset.ai; root.querySelectorAll('[data-ai]').forEach(b => b.classList.toggle('on', b === tb)); aiDraw(); return; } const c = e.target.closest('[data-ax]'); if (c) { aiSel = [+c.dataset.ax, +c.dataset.ay]; aiDraw(); } });
  root.addEventListener('keydown', e => { const c = e.target.closest && e.target.closest('[data-ax]'); if (c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); aiSel = [+c.dataset.ax, +c.dataset.ay]; aiDraw(); } });

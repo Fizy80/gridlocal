@@ -313,6 +313,28 @@ def _stats(points):
             'found': len(found), 'total': len(points)}
 
 
+def ai_gap(c, aid, bid, keyword, platform, maps_pts, size):
+    """Maps vs AI: where the business is top 3 on a map scan but an AI answer at the same grid point does not name it.
+    Uses the latest AI Mode / AI Overviews scan of the same location, keyword and grid size. Nothing is run or charged."""
+    if platform not in ('google_maps', 'apple_maps'):
+        return None
+    mine = {_key(p): p for p in maps_pts if p.get('status') not in ('pending', 'error')}
+    out = []
+    for plat, label in (('ai_mode', 'AI Mode'), ('ai_overviews', 'AI Overviews')):
+        row = c.execute("SELECT created, results FROM scans WHERE account_id=? AND business_id=? AND keyword=? AND platform=? AND size=? AND status IN ('complete','partial') ORDER BY created DESC LIMIT 1",
+                        (aid, bid, keyword, plat, size)).fetchone()
+        if not row:
+            continue
+        pairs = [(mine[_key(p)], p) for p in json.loads(row['results']) if p.get('status') not in ('pending', 'error') and _key(p) in mine]
+        if not pairs:
+            continue
+        top3 = [(m, p) for m, p in pairs if m.get('rank') and m['rank'] <= 3]
+        out.append({'platform': label, 'created': row['created'], 'compared': len(pairs), 'ai_named': sum(1 for _, p in pairs if p.get('mentioned')),
+                    'maps_top3': len(top3), 'gap': sum(1 for _, p in top3 if not p.get('mentioned')),
+                    'cells': [{'row': m.get('row'), 'col': m.get('col'), 'rank': m.get('rank'), 'named': bool(p.get('mentioned'))} for m, p in pairs]})
+    return out or None
+
+
 def public_report(handler, c, token):
     """Public, read-only data for a shared report. Costs, competitors and account details are never included."""
     r = _get(c, 'report:' + token) if re.fullmatch(r'[A-Za-z0-9_-]{10,40}', token or '') else None
@@ -347,6 +369,7 @@ def public_report(handler, c, token):
         'meter': (lambda cfg: revenue_meter(pts, cfg, pub_cells) if cfg else None)(_get(c, _revenue_key(aid, r['business_id']))),
         'nap': (lambda v: {'checked': v['checked'], 'checks': [x for x in v['checks'] if x['status'] != 'cannot_compare']} if v and v.get('share') else None)(_get(c, f'nap:{aid}:{r["business_id"]}')),
         'reach': (density.reach(pts, pub_cells) if pub_cells else None), 'reach_trend': pub_trend,
+        'ai_gap': ai_gap(c, aid, r['business_id'], r['keyword'], r['platform'], pts, latest['size']),
         'scans': [{'created': r['created'], 'mode': r['mode'], 'size': r['size'], 'points': [{'row': p.get('row'), 'col': p.get('col'), 'lat': p.get('lat'), 'lng': p.get('lng'), 'rank': p.get('rank')} for p in json.loads(r['results'])]} for r in reversed(rows)]})
 
 

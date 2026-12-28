@@ -52,6 +52,12 @@
   return `<div class="card" style="border-left:6px solid var(--brand)"><b>Homes reached</b><p style="margin:8px 0 0;font-size:18px">You show in the top 3 for about <b>${n(x.homes_top3)}</b> of <b>${n(x.homes)}</b> homes in this area (<b>${x.pct_top3 ?? 0}%</b> of the ${n(x.people)} people)${demo ? ' <small>(sample rankings)</small>' : ''}.</p>${trend}
    <p style="margin:8px 0 0;font-size:12.5px;color:#5b6068">Population from WorldPop 100 m estimates (2025). Homes are estimated as people divided by 2.5.</p></div>`;
  }
+ function aiGapCard() {
+  const g = d.ai_gap; if (!g || !g.length) return '';
+  const rows = g.map(x => `<li><b>${esc(x.platform)}</b>: named in the AI answer at ${x.ai_named} of ${x.compared} spots. ${x.maps_top3 ? `You are top 3 on the map at ${x.maps_top3} spots, and ${x.gap} of those are not named by ${esc(x.platform)} (scanned ${new Date(x.created).toLocaleDateString()}).` : 'You are not top 3 on the map at any compared spot yet.'}</li>`).join('');
+  const total = g.reduce((n, x) => n + x.gap, 0);
+  return `<div class="card" style="border-left:6px solid ${total ? '#e0932f' : '#2e9e57'}"><b>Map ranking vs AI answers</b><ul style="margin:8px 0 0 18px;font-size:14px">${rows}</ul><p style="margin:8px 0 0;font-size:12.5px;color:#5b6068">AI answers name businesses instead of ranking them, so a map win does not always carry over. Spots where you win the map but are not named are the next ones to work on.</p></div>`;
+ }
  function napCard() {
   const n = d.nap; if (!n || !n.checks.length) return '';
   const bad = n.checks.filter(c => c.status === 'mismatch'), icon = { match: '✅', mismatch: '⚠️', not_found: '❔' };
@@ -78,6 +84,7 @@
  app.innerHTML = `${head}<h1>${esc(d.business.name)}</h1><p class="sub">${esc(d.business.address)}<br>“${esc(d.keyword)}” on ${esc(d.platform)} · scanned ${new Date(L.created).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}</p>
   ${demo ? '<div class="notice">Sample data: these rankings are illustrative, not real search results.</div>' : ''}
   ${reachCard()}
+  ${aiGapCard()}
   ${napCard()}
   ${meterCard()}
   ${changeCard()}
