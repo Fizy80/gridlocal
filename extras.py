@@ -522,6 +522,11 @@ def handle_get(handler, c, account, path):
         return handler.respond({'platforms': platform_status(handler, c), 'admin': bool(_server(handler).is_admin(account['email']))})
     if path == '/api/usage-limit':
         return handler.respond(usage_limit(handler, c, account))
+    if path == '/api/admin/llm-live':
+        if not _server(handler).is_admin(account['email']):
+            return handler.respond({'error': 'Admins only.'}, 403)
+        _server(handler).sync_platform_flags(c, True)
+        return handler.respond({p: bool(_server(handler).PLATFORMS[p]['live']) for p in _server(handler).LLM_PLATFORMS})
     if path == '/api/admin/llm-test':
         if not _server(handler).is_admin(account['email']):
             return handler.respond({'error': 'Admins only.'}, 403)
@@ -619,6 +624,18 @@ def handle_post(handler, c, account, aid, path, data):
     m = re.match(r'^/api/scans/([0-9a-f]{32})/retry$', path)
     if m:
         return retry_failed_points(handler, c, account, aid, m.group(1))
+    if path == '/api/admin/llm-live':
+        srv = _server(handler)
+        if not srv.is_admin(account['email']):
+            return handler.respond({'error': 'Admins only.'}, 403)
+        plat = (data or {}).get('platform')
+        if plat not in srv.LLM_PLATFORMS:
+            return handler.respond({'error': 'Unknown platform.'}, 400)
+        on = bool((data or {}).get('live'))
+        c.execute('INSERT INTO serp_cache(key,created,results) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET created=excluded.created, results=excluded.results', ('platformlive:' + plat, time.time(), '1' if on else '0'))
+        c.commit()
+        srv.sync_platform_flags(c, True)
+        return handler.respond({p: bool(srv.PLATFORMS[p]['live']) for p in srv.LLM_PLATFORMS})
     if path == '/api/admin/llm-test/start':
         if not _server(handler).is_admin(account['email']):
             return handler.respond({'error': 'Admins only.'}, 403)

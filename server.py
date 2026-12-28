@@ -76,6 +76,18 @@ PLATFORMS = {'google_maps': {'name': 'Google Maps', 'kind': 'grid', 'live': True
              'chatgpt': {'name': 'ChatGPT', 'kind': 'city', 'live': False},
              'gemini': {'name': 'Gemini', 'kind': 'city', 'live': False}}
 CITY_RUNS = 5
+LLM_PLATFORMS = ('chatgpt', 'gemini')   # city-level, not a grid; stay 'coming soon' for customers until an admin turns them on after the test passes
+_FLAGS = {'at': 0.0}
+
+def sync_platform_flags(c, force=False):
+    """Admin-controlled on/off for ChatGPT and Gemini, stored as serp_cache platformlive:<id>. Refreshed at most every 30 seconds."""
+    if not force and time.time() - _FLAGS['at'] < 30:
+        return
+    _FLAGS['at'] = time.time()
+    for p in LLM_PLATFORMS:
+        row = c.execute('SELECT results FROM serp_cache WHERE key=?', ('platformlive:' + p,)).fetchone()
+        PLATFORMS[p]['live'] = bool(row and row['results'] == '1')
+
 AI_POINT_CREDITS = 2 * CREDIT_SCALE   # credits one AI Mode or AI Overviews point uses; a map point uses CREDIT_SCALE
 CITY_RUN_CREDITS = 2 * CREDIT_SCALE   # ChatGPT and Gemini, per run (not live yet)
 CREDITS_PER_POINT = {'google_maps': CREDIT_SCALE, 'apple_maps': CREDIT_SCALE, 'ai_mode': AI_POINT_CREDITS, 'ai_overviews': AI_POINT_CREDITS}
@@ -125,11 +137,12 @@ def is_admin(email):
     return email.lower() in owner_emails()
 
 def platform_ready(platform, who):
-    if not PLATFORMS[platform]['live'] or not live_allowed(who):
+    owner = platform in LLM_PLATFORMS and is_admin(who if isinstance(who, str) else who['email'])   # the owner can run these before they are switched on for customers
+    if not (PLATFORMS[platform]['live'] or owner) or not live_allowed(who):
         return False
     if platform in ('google_maps', 'ai_mode'):
         return provider.configured() or searchapi.configured()   # DataForSEO first; SearchApi only until its keys are added
-    if platform == 'ai_overviews':
+    if platform in ('ai_overviews', 'chatgpt', 'gemini'):
         return provider.configured()
     return searchapi.configured()   # Apple Maps
 
@@ -675,7 +688,11 @@ def advance_scan(sid, budget=ADVANCE_BUDGET, workers=4):
         halt = []
         streak = [None, 0]   # (kind, count) of consecutive refusals
 
+        city_run = platform in LLM_PLATFORMS
+
         def lookup(p):
+            if city_run:
+                return llm_step(p)
             try:
                 p.update(cached_lookup(p, keyword, place_id, platform, business))
             except provider.ProviderError as e:
@@ -684,12 +701,40 @@ def advance_scan(sid, budget=ADVANCE_BUDGET, workers=4):
                     halt.append(e)
             except Exception:
                 p.update({'status': 'error', 'rank': None, 'competitors': [], 'error': 'The lookup failed unexpectedly. No automatic retry was made.', 'error_kind': 'failed'})
-            if p.get('status') == 'pending':
+            if p.get('status') == 'pending' and not p.get('task_id'):
                 p.update({'status': 'error', 'rank': None, 'competitors': [], 'error': 'Lookup returned no result. No automatic retry was made.', 'error_kind': 'failed'})
+
+        def llm_step(p):
+            """Queue the run once, then check it on later passes. Still-queued runs stay pending; runs older than the limit fail and are refunded."""
+            try:
+                if not p.get('task_id'):
+                    p['task_id'], p['posted_cost'] = provider.llm_post(platform, keyword, business)
+                    p['posted'] = time.time()
+                    p['wait_until'] = time.time() + 6
+                    return
+                got = provider.llm_get(platform, p['task_id'], business)
+                if got is None:
+                    if time.time() - p.get('posted', time.time()) > provider.LLM_TIMEOUT_SECONDS:
+                        p.update({'status': 'error', 'rank': None, 'competitors': [], 'error': 'The assistant did not answer in time. This run was not charged.', 'error_kind': 'timeout'})
+                    else:
+                        p['wait_until'] = time.time() + 6
+                    return
+                p.update(got)
+                p.pop('wait_until', None)
+            except provider.ProviderError as e:
+                p.update({'status': 'error', 'rank': None, 'competitors': [], 'error': e.message, 'error_kind': e.kind, 'detail': e.detail})
+                if e.fatal:
+                    halt.append(e)
+            except Exception:
+                p.update({'status': 'error', 'rank': None, 'competitors': [], 'error': 'The lookup failed unexpectedly. No automatic retry was made.', 'error_kind': 'failed'})
 
         deadline = time.time() + budget
         while time.time() < deadline:
-            batch = [p for p in points if p.get('status') == 'pending'][:workers]
+            ready = [p for p in points if p.get('status') == 'pending' and p.get('wait_until', 0) <= time.time()]
+            batch = ready[:workers]
+            if not batch and city_run and any(p.get('status') == 'pending' for p in points) and owns_scan(sid, token):
+                time.sleep(2)   # runs are queued at the provider; wait and check again until this request's time is used
+                continue
             if not batch or not owns_scan(sid, token):
                 break
             with ThreadPoolExecutor(max_workers=len(batch)) as pool:
@@ -877,6 +922,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
         if path.startswith('/api/'):
             with connect() as c:
+                sync_platform_flags(c)
                 account = self.account(c)
                 if not account:
                     return self.respond({'error': 'Please sign in.'}, 401)
@@ -1115,6 +1161,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond({'error': 'Business not found.'}, 404)
             keyword = text_field(data, 'keyword', 2, 120)
             platform = data.get('platform', 'google_maps')
+            sync_platform_flags(c)
             if platform not in PLATFORMS:
                 raise ValueError('Unknown platform.')
             if not PLATFORMS[platform]['live'] and not is_admin(a['email']):
@@ -1138,7 +1185,7 @@ class Handler(BaseHTTPRequestHandler):
             mode = data.get('mode', 'live')
             if mode not in ('demo', 'live'):
                 raise ValueError('Unknown scan mode.')
-            if mode == 'live' and not PLATFORMS[platform]['live']:
+            if mode == 'live' and not PLATFORMS[platform]['live'] and not (platform in LLM_PLATFORMS and is_admin(a['email'])):
                 return self.respond({'error': f'Live {PLATFORMS[platform]["name"]} scans are not connected yet. Choose sample data. No scan was run.'}, 503)
             if mode == 'live':
                 if not live_allowed(a):
@@ -1152,14 +1199,15 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('A Google listing ID is required to match the exact business.')
                 if searchapi.km_between(lat, lng, b['lat'], b['lng']) > MAX_CENTER_KM:
                     raise ValueError('The scan center is far from this business, so no paid lookups were made. Press "Business location" to reset the center.')
-                blocked = extras.check_scan_allowed(self, c, a, platform, size*size)
+                blocked = extras.check_scan_allowed(self, c, a, platform, CITY_RUNS if PLATFORMS[platform]['kind'] == 'city' else size*size)
                 if blocked:
                     return self.respond({'error': blocked}, 402)
                 running = c.execute("SELECT COUNT(*) FROM scans WHERE status='running' AND created>?", (running_cutoff(),)).fetchone()[0]
                 if running >= 2:
                     return self.respond({'error': 'Two scans are already running. Try again when one finishes.'}, 429)
                 sid = secrets.token_hex(16)
-                points = [{**p, 'status': 'pending', 'rank': None, 'competitors': []} for p in grid(lat, lng, size, spacing)]
+                base_points = [{'row': 0, 'col': i, 'lat': lat, 'lng': lng, 'run': i + 1} for i in range(CITY_RUNS)] if PLATFORMS[platform]['kind'] == 'city' else grid(lat, lng, size, spacing)
+                points = [{**p, 'status': 'pending', 'rank': None, 'competitors': []} for p in base_points]
                 created = dt.datetime.now(dt.timezone.utc).isoformat()
                 c.execute('INSERT INTO scans(id,account_id,business_id,created,keyword,size,spacing,credits,mode,results,status,center_lat,center_lng,platform) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (sid,aid,b['id'],created,keyword,size,spacing,units,'live',json.dumps(points),'running',lat,lng,platform))
                 added = maybe_autorefill(c, a, used+units)

@@ -275,3 +275,72 @@ def search_volumes(keywords, location):
         found[word] = {'v': volume if isinstance(volume, int) and not isinstance(volume, bool) else None,
                        'c': competition if isinstance(competition, str) else None}
     return {k: found.get(k, {'v': None, 'c': None}) for k in keywords}, cost_of(billed)
+
+
+# ---- ChatGPT and Gemini (city-level, not a grid): DataForSEO LLM scraper, queued tasks polled across requests ----
+LLM_PATHS = {'chatgpt': '/v3/ai_optimization/chat_gpt/llm_scraper', 'gemini': '/v3/ai_optimization/gemini/llm_scraper'}
+LLM_TIMEOUT_SECONDS = 600   # give up on a queued run after 10 minutes (priority queue normally answers within 5)
+
+
+def city_of(address):
+    """City from a street address like '12 Main St, Oakville, ON L6H 1A1, Canada'. Empty when it cannot be told."""
+    parts = [x.strip() for x in str(address or '').split(',') if x.strip()]
+    return parts[-3] if len(parts) >= 4 else (parts[-2] if len(parts) == 3 else '')
+
+
+def llm_post(platform, keyword, business):
+    """Queue one run on the priority queue (answered within about 5 minutes). Returns (task_id, cost)."""
+    city = city_of(business.get('address'))
+    query = keyword if (not city or city.lower() in keyword.lower()) else f'{keyword} {city}'
+    loc, _ = location_for(business.get('address'), business.get('lat') or 0, business.get('lng') or 0)
+    task = {'keyword': query, 'language_code': 'en', 'force_web_search': True, 'priority': 2, 'tag': platform}
+    task.update({'location_code': loc['location_code']} if 'location_code' in loc else {})
+    payload = request(LLM_PATHS[platform] + '/task_post', task, 25)
+    t = ((payload or {}).get('tasks') or [{}])[0]
+    if t.get('status_code') != 20100 or not t.get('id'):
+        raise error_for(200, t.get('status_code'), t.get('status_message'))
+    return t['id'], float(t.get('cost') or 0)
+
+
+def _get_json(path):
+    token = base64.b64encode((os.environ['DATAFORSEO_LOGIN'] + ':' + os.environ['DATAFORSEO_PASSWORD']).encode()).decode()
+    req = urllib.request.Request(ENDPOINT + path, headers={'Authorization': 'Basic ' + token})
+    try:
+        with urllib.request.urlopen(req, timeout=25) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raise error_for(e.code, None, '') from None
+    except Exception:
+        raise ProviderError('network', 'The data provider could not be reached.') from None
+
+
+def llm_get(platform, task_id, business):
+    """None while the run is still queued; otherwise a scan point with the answer, who it names and its sources."""
+    payload = _get_json(LLM_PATHS[platform] + '/task_get/advanced/' + task_id)
+    t = ((payload or {}).get('tasks') or [{}])[0]
+    code = t.get('status_code')
+    res = ((t.get('result')) or [None])[0]
+    if code != 20000 or not res:
+        if code in (20100, 40601, 40602) or code is None:
+            return None
+        raise error_for(200, code, t.get('status_message'))
+    answer = plain(str(res.get('markdown') or ''))
+    name = norm(business['name'])
+    brands = [b.get('title') for b in (res.get('brand_entities') or []) if isinstance(b, dict) and b.get('title')]
+    for it in res.get('items') or []:
+        if isinstance(it, dict) and 'local_business' in str(it.get('type')):
+            brands += [e.get('title') for e in (it.get('items') or []) if isinstance(e, dict) and e.get('title')]
+    seen, ordered = set(), []
+    for b in brands:
+        if b not in seen:
+            seen.add(b); ordered.append(b)
+    rank = next((i + 1 for i, b in enumerate(ordered) if len(name) >= 4 and name in f' {norm(b)} '.replace('  ', ' ')), None)
+    in_text = len(name) >= 4 and f' {name} ' in f' {norm(answer)} '
+    competitors = [{'name': b, 'rank': i + 1, **({'target': True} if i + 1 == rank else {})} for i, b in enumerate(ordered[:8])]
+    sources = []
+    for s in res.get('sources') or []:
+        label = domain_of(s.get('domain') or s.get('url') or '') if isinstance(s, dict) else ''
+        if label and label not in sources:
+            sources.append(label)
+    return {'rank': rank, 'competitors': competitors, 'cost': cost_of(t), 'status': 'complete', 'mentioned': bool(rank or in_text),
+            'sources': sources[:6], 'answer': answer[:ANSWER_CHARS] or 'The assistant gave no answer for this search.'}
