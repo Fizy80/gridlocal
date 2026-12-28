@@ -123,3 +123,4 @@
 .gta-ans{background:rgba(13,14,15,.05);border-radius:12px;padding:12px 14px;font-size:14.5px;line-height:1.5}
 .gta-ans mark{background:#c9f0dc;padding:0 3px;border-radius:4px;font-weight:700}
 @media(max-width:960px){.gta-ai{grid-template-columns:1fr}}
+.gta-explain{margin-top:14px;font-size:14px}.gta-explain p{margin:6px 0 0}

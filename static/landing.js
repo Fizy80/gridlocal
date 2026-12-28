@@ -16,6 +16,8 @@
  const cells = GRID.flatMap((row, y) => row.map((r, x) => `<i class="${cls(r)}${x === 3 && y === 3 ? ' me' : ''}">${r > 20 ? '20+' : r}</i>`)).join('');
  const all = GRID.flat(), avg = (all.reduce((a, b) => a + b, 0) / all.length).toFixed(1), top3 = Math.round(100 * all.filter(r => r <= 3).length / all.length);
 
+ const AIMASK = { ai_mode: (r, x, y) => r <= 4 || (r <= 6 && (x + y) % 2 === 0), ai_overviews: (r, x, y) => r <= 3 || (r <= 5 && (x * 2 + y) % 3 === 0) };
+ const aiNamed = k => GRID.flatMap((row, y) => row.map((r, x) => AIMASK[k](r, x, y))).filter(Boolean).length;
  const BEFORE = GRID.flat().map(r => Math.min(22, Math.round(r * 1.6 + 1))), AFTER = GRID.flat();
  const stat = g => [(g.reduce((a, b) => a + b, 0) / g.length).toFixed(1), Math.round(100 * g.filter(r => r <= 3).length / g.length)];
  const [bAvg, bTop] = stat(BEFORE), [aAvg, aTop] = stat(AFTER), better = BEFORE.filter((v, i) => AFTER[i] < v).length;
@@ -113,13 +115,15 @@
   <div class="lp-card"><span class="eyebrow">Sample report</span><h3 style="margin-top:6px">Juniper Dental · dentist near me</h3>
    <div class="lp-stats"><div><span>Average rank</span><strong>${avg}</strong></div><div><span>Top 3 coverage</span><strong>${top3}%</strong></div><div><span>Points found</span><strong>49 / 49</strong></div><div><span>Coverage</span><strong>3.6 km</strong></div></div>
    <div class="lp-bars"><div><span>Rank 1–3</span><i class="lp-g" style="width:${top3}%"></i>${top3}%</div><div><span>Rank 4–7</span><i class="lp-l" style="width:${Math.round(100 * all.filter(r => r > 3 && r <= 7).length / 49)}%"></i></div><div><span>Rank 8–10</span><i class="lp-y" style="width:${Math.round(100 * all.filter(r => r > 7 && r <= 10).length / 49)}%"></i></div><div><span>Rank 11+</span><i class="lp-o" style="width:${Math.round(100 * all.filter(r => r > 10).length / 49)}%"></i></div></div>
+   <div class="lp-stats" style="margin-top:12px"><div><span>AI visibility · AI Mode</span><strong>${aiNamed('ai_mode')} / 49</strong></div><div><span>AI visibility · AI Overviews</span><strong>${aiNamed('ai_overviews')} / 49</strong></div></div><p class="lp-fine" style="margin-top:6px">AI visibility = points where an AI answer names the business.</p>
    <p class="lp-fine" style="margin-top:12px">Fictional business, sample data.</p></div></div></div></section>
 
- <section class="lp-sec" id="lp-aisample"><div class="lp-wrap"><span class="eyebrow">AI search, on the same grid</span><h2>See whether AI recommends you, street by street</h2>
-  <p class="lp-sub">AI Mode and AI Overviews write an answer instead of listing businesses, so Gridlocal checks every grid point for whether your business is named in that answer, and which sources the answer cites. Fictional business, sample data. ChatGPT and Gemini checks are coming soon and are not shown here.</p>
-  <div class="gta-tabs" role="tablist"><button type="button" class="on" data-ai="ai_mode" role="tab">Google AI Mode</button><button type="button" data-ai="ai_overviews" role="tab">Google AI Overviews</button></div>
-  <div class="gta-ai"><div class="lp-card"><span class="gta-n" id="ai-cap">AI Mode · “emergency plumber near me”</span><div class="lp-map gta-mini" id="ai-grid"></div><div class="lp-legend"><span style="--c:#3fcf8e">Named in the answer</span><span style="--c:#ef6a5e">Not named</span></div><p class="lp-fine"><b>Click any point</b> to read the answer Google gave there.</p></div>
-   <div class="lp-card" id="ai-answer" aria-live="polite"></div></div></div></section>
+ <section class="lp-sec" id="lp-aisample"><div class="lp-wrap"><span class="eyebrow">AI search, on the same grid</span><h2>Maps and AI search, side by side</h2>
+  <p class="lp-sub">The same business, three views. Maps ranks businesses, but AI Mode and AI Overviews write an answer instead of listing them, so Gridlocal checks every grid point for whether your business is named in that answer, and which sources the answer cites. Fictional business, sample data. ChatGPT and Gemini checks are coming soon and are not shown here.</p>
+  <div class="gta-tabs" role="tablist"><button type="button" class="on" data-ai="maps" role="tab">Google Maps</button><button type="button" data-ai="ai_mode" role="tab">Google AI Mode</button><button type="button" data-ai="ai_overviews" role="tab">Google AI Overviews</button></div>
+  <div class="gta-ai"><div class="lp-card"><span class="gta-n" id="ai-cap">AI Mode · “emergency plumber near me”</span><div class="lp-map gta-mini" id="ai-grid"></div><div class="lp-legend" id="ai-legend"></div><p class="lp-fine"><b>Click any point</b> to see what Google showed there.</p></div>
+   <div class="lp-card" id="ai-answer" aria-live="polite"></div></div>
+  <div class="lp-card gta-explain"><b>Named vs cited: what the AI checks mean</b><p><b>Named</b> means the AI answer mentions your business, either in the answer text or in the titles of the sources it shows. <b>Cited</b> means the answer links to a website as a source. Gridlocal marks every point as named or not and lists the sources the answer cites, so you can see whether your own site is among them. Being named in an answer is not the same as ranking first, which is why AI points show a check mark and not a rank.</p></div></div></section>
  <section class="lp-sec" id="lp-ai"><div class="lp-wrap"><div class="lp-grid2"><div class="lp-card"><span class="eyebrow">Beyond the map pack</span><h3 style="margin-top:6px">Track AI search too</h3><p>People now ask AI for local recommendations. Gridlocal scans Google AI Mode and AI Overviews on the same grid, so you can see whether you are being recommended there, not just listed. ChatGPT and Gemini checks are coming soon.</p></div>
   <div class="lp-card"><span class="eyebrow">Credits, not surprises</span><h3 style="margin-top:6px">See the cost before every scan</h3><p>Each plan includes monthly credits. The cost of a scan is shown before you run it, and you can buy extra credit packs any time without changing plan. Bought credits never expire.</p></div></div></div></section>
  <section class="lp-sec alt" id="lp-pricing"><div class="lp-wrap"><span class="eyebrow">Pricing</span><h2>Pick a plan to get started</h2><p class="lp-sub">Choose a plan, create your account, then pay securely with Stripe. All prices in US dollars (USD).</p>
@@ -159,15 +163,26 @@
  });
  // AI sample: AI platforms return an answer, not a rank, so each point is either named in the answer or not.
  const AI = {
-  ai_mode: { kw: 'emergency plumber near me', label: 'AI Mode', mask: (r, x, y) => r <= 4 || (r <= 6 && (x + y) % 2 === 0),
+  ai_mode: { kw: 'emergency plumber near me', label: 'AI Mode', mask: AIMASK.ai_mode,
    answer: (m, x, y) => m ? `For a burst pipe tonight, these local plumbers are available now: <mark>Maple Street Plumbing</mark> (24/7, rated 4.8), Harbour Drain Co. and Northline Pipe & Heat. Shut off your main water valve first, then call one of them.` : `A few local options for an emergency plumber: Harbour Drain Co. (24/7), Northline Pipe & Heat and Riverside Plumbing. Shut off your main water valve first.`,
    sources: m => m ? ['maplestreetplumbing.example', 'harbourdrain.example', 'localreviews.example'] : ['harbourdrain.example', 'northlinepipe.example', 'localreviews.example'] },
-  ai_overviews: { kw: 'how much does a plumber cost', label: 'AI Overviews', mask: (r, x, y) => r <= 3 || (r <= 5 && (x * 2 + y) % 3 === 0),
+  ai_overviews: { kw: 'how much does a plumber cost', label: 'AI Overviews', mask: AIMASK.ai_overviews,
    answer: (m, x, y) => m ? `Most plumbers charge $75 to $150 an hour. In your area, <mark>Maple Street Plumbing</mark> publishes flat-rate pricing for common jobs, which makes quotes easier to compare.` : `Most plumbers charge $75 to $150 an hour, plus parts. Prices vary by job and time of day, so get two or three quotes.`,
    sources: m => m ? ['maplestreetplumbing.example', 'homeadvice.example'] : ['homeadvice.example', 'costguide.example'] }
  };
- let aiKey = 'ai_mode', aiSel = [3, 3];
+ let aiKey = 'maps', aiSel = [3, 3];
+ const MAPS_TOP = ['Harbour Drain Co.', 'Northline Pipe & Heat', 'Riverside Plumbing', 'Maple Street Plumbing', 'Eastgate Pipes'];
+ function mapsDraw() {
+  const all2 = GRID.flat(), t3 = all2.filter(r => r <= 3).length, [x, y] = aiSel, r = GRID[y][x];
+  $('ai-cap').textContent = 'Google Maps · “emergency plumber near me”';
+  $('ai-grid').innerHTML = GRID.flatMap((row, yy) => row.map((v, xx) => `<i role="button" tabindex="0" data-ax="${xx}" data-ay="${yy}" class="${cls(v)}${xx === x && yy === y ? ' sel' : ''}">${v > 20 ? '20+' : v}</i>`)).join('');
+  $('ai-legend').innerHTML = '<span style="--c:#3fcf8e">Rank 1–3</span><span style="--c:#a8d94a">4–7</span><span style="--c:#f6cf4d">8–10</span><span style="--c:#ef6a5e">11+</span>';
+  const list = MAPS_TOP.filter(n => n !== 'Maple Street Plumbing'); list.splice(Math.min(r, 5) - 1, 0, 'Maple Street Plumbing');
+  $('ai-answer').innerHTML = `<span class="eyebrow">Sample map results at this point</span><p class="gta-q">“emergency plumber near me”</p><ol class="gta-ans" style="margin:0;padding-left:30px">${list.slice(0, 5).map(n => n === 'Maple Street Plumbing' ? `<li><mark>${n}</mark> (you)</li>` : `<li>${n}</li>`).join('')}</ol><p style="margin:10px 0 4px"><span class="lp-tag"${r <= 3 ? '' : ' style="background:#ef6a5e"'}>You rank ${r > 20 ? '20+' : '#' + r} here</span></p><div class="lp-stats" style="margin-top:12px"><div><span>Top 3 coverage</span><strong>${Math.round(100 * t3 / 49)}%</strong></div><div><span>Average rank</span><strong>${avg}</strong></div></div><p class="lp-fine" style="margin-top:8px">Maps gives a rank at every point. Sample data.</p>`;
+ }
  function aiDraw() {
+  if (aiKey === 'maps') return mapsDraw();
+  $('ai-legend').innerHTML = '<span style="--c:#3fcf8e">Named in the answer</span><span style="--c:#ef6a5e">Not named</span>';
   const cfgA = AI[aiKey], named = GRID.flatMap((row, y) => row.map((r, x) => cfgA.mask(r, x, y)));
   $('ai-cap').textContent = cfgA.label + ' · “' + cfgA.kw + '”';
   $('ai-grid').innerHTML = GRID.flatMap((row, y) => row.map((r, x) => { const m = cfgA.mask(r, x, y); return `<i role="button" tabindex="0" data-ax="${x}" data-ay="${y}" class="${m ? 'lp-g' : 'lp-r'}${x === aiSel[0] && y === aiSel[1] ? ' sel' : ''}">${m ? '✓' : '–'}</i>`; })).join('');
