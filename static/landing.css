@@ -91,3 +91,21 @@
 .ag-lock{position:absolute;right:12px;top:10px;font-size:13px}
 .ag-badge{display:inline-block;background:var(--orange);color:#fff;font-size:10px;font-weight:700;letter-spacing:.08em;padding:3px 9px;border-radius:99px;text-transform:uppercase}
 @media(max-width:900px){.ag-grid{grid-template-columns:1fr 1fr}}@media(max-width:560px){.ag-grid{grid-template-columns:1fr}}
+.gta-flow{display:grid;grid-template-columns:1fr auto 1fr auto 1.1fr;gap:12px;align-items:stretch;margin-top:22px}
+.gta-arrow{align-self:center;font-size:28px;color:var(--orange);font-weight:800}
+.gta-n{font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--orange)}
+.gta-col h3{margin:6px 0 8px;font-size:17px}
+.gta-mini{gap:4px;margin:10px 0}
+.gta-mini i{font-size:9px}
+.gta-hot{outline:3px solid #0d0e0f;outline-offset:2px;animation:gtap 1.8s ease-in-out infinite}
+@keyframes gtap{50%{outline-color:var(--orange)}}
+@media(prefers-reduced-motion:reduce){.gta-hot{animation:none}}
+.gta-tbl{width:100%;border-collapse:collapse;font-size:13.5px;margin:6px 0 10px}
+.gta-tbl th,.gta-tbl td{padding:6px 8px;border-bottom:1px solid rgba(13,14,15,.1);text-align:left}
+.gta-task{border:1px solid rgba(13,14,15,.12);border-radius:10px;padding:10px 12px;margin:8px 0;font-size:13.5px}
+.gta-task ul{margin:6px 0 0 18px;padding:0}
+.gta-task .lp-tag{position:static;display:inline-block;margin-left:6px;font-size:11px;padding:2px 8px;border-radius:99px;background:#fde3d3;color:#9a3d12;font-weight:700}
+.gta-more{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:18px}
+.gta-more div{padding:12px 14px;border-radius:12px;background:rgba(13,14,15,.04);font-size:13.5px}
+.gta-more b{display:block;margin-bottom:3px}
+@media(max-width:960px){.gta-flow{grid-template-columns:1fr}.gta-arrow{transform:rotate(90deg);justify-self:center}.gta-more{grid-template-columns:1fr 1fr}}

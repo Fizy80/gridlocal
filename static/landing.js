@@ -41,12 +41,12 @@
  root.id = 'landing'; root.hidden = true;
  root.innerHTML = `
  <header class="lp-nav"><div class="lp-wrap"><a class="brand" href="/"><span class="logo">◉</span><span>gridlocal<span class="brand-dot">.</span></span></a>
-  <nav><a href="#lp-how">How it works</a><a href="#lp-features">Features</a><a href="#lp-pricing">Pricing</a><a href="#lp-faq">FAQ</a></nav>
+  <nav><a href="#lp-gta">Grid-to-Action</a><a href="#lp-how">How it works</a><a href="#lp-features">Features</a><a href="#lp-pricing">Pricing</a><a href="#lp-faq">FAQ</a></nav>
   <div class="lp-actions"><button class="secondary" data-lp="signin">Sign in</button><button class="primary" data-lp="start">Get started</button></div></div></header>
  <section class="lp-hero"><div class="lp-wrap"><div>
-  <span class="eyebrow">Local rank tracking, street by street</span>
-  <h1>See where customers find you. <em>Block by block.</em></h1>
-  <p class="lead">Gridlocal scans your Google Maps, Apple Maps and Google AI rankings from a grid of points around your business, so you can see exactly which neighborhoods you win and which ones your competitors own.</p>
+  <span class="eyebrow">Grid-to-Action local SEO</span>
+  <h1>Don't just see the gaps. <em>Close them.</em></h1>
+  <p class="lead">Gridlocal scans your Google Maps, Apple Maps and Google AI rankings from a grid of points around your business. Then it turns every weak spot into a clear next step: which area to expand into, why a rival is ahead, and what to fix first.</p>
   <div class="lp-cta"><button class="primary" data-lp="start">Choose a plan</button><button class="secondary" data-lp="explore">Explore with sample data</button></div>
   <p class="lp-fine" id="lp-from">Plans billed monthly or annually. All prices in USD.</p></div>
   <div class="lp-card" aria-label="Sample ranking heatmap"><span class="eyebrow">Sample scan</span><h3 style="margin-top:6px">“dentist near me” · 7 × 7 grid</h3>
@@ -54,18 +54,37 @@
    <div class="lp-cap"><span>Fictional business, sample data</span><span>Average rank ${avg} · Top 3 at ${top3}% of points</span></div>
    <div class="lp-legend"><span style="--c:#3fcf8e">1–3</span><span style="--c:#a8d94a">4–7</span><span style="--c:#f6cf4d">8–10</span><span style="--c:#ff9a4d">11–20</span><span style="--c:#ef6a5e">21+ / not found</span></div></div></div></section>
  <section class="lp-strip"><div class="lp-wrap"><div class="lp-chips" id="lp-platforms"></div></div></section>
+
+ <section class="lp-sec" id="lp-gta"><div class="lp-wrap"><span class="eyebrow">Grid-to-Action</span><h2>From a red spot on the map to a job on your checklist</h2>
+  <p class="lp-sub">Most rank trackers stop at the heatmap. Gridlocal goes on to tell you what to do about it. Here is how one weak spot becomes a plan. Fictional business, sample data.</p>
+  <div class="gta-flow">
+   <div class="lp-card gta-col"><span class="gta-n">1 · See it</span><h3>The grid shows where you lose</h3>
+    <div class="lp-map gta-mini">${GRID.flatMap((row, y) => row.map((r, x) => `<i class="${cls(r)}${x === 6 && y === 6 ? ' gta-hot' : ''}">${r > 20 ? '20+' : r}</i>`)).join('')}</div>
+    <p class="lp-fine">Strong in the middle, weak in the south-east corner. That corner is where the next customers are.</p></div>
+   <div class="gta-arrow" aria-hidden="true">→</div>
+   <div class="lp-card gta-col"><span class="gta-n">2 · Understand it</span><h3>Why is a rival ahead there?</h3>
+    <table class="gta-tbl"><tr><th></th><th>You</th><th>#1 there</th></tr><tr><td>Reviews</td><td>86</td><td><b>214</b></td></tr><tr><td>Rating</td><td>4.6</td><td>4.8</td></tr><tr><td>Photos</td><td>12</td><td><b>96</b></td></tr><tr><td>Keyword in name</td><td>No</td><td>Yes</td></tr><tr><td>Page they send to</td><td>Home</td><td><b>Local page</b></td></tr></table>
+    <p class="lp-fine">Competitor X-ray compares you to the top 3 at any spot and says what is different in plain English.</p></div>
+   <div class="gta-arrow" aria-hidden="true">→</div>
+   <div class="lp-card gta-col"><span class="gta-n">3 · Act on it</span><h3>Your radius-expansion plan</h3>
+    <div class="gta-task"><b>Eastgate · 3,100 homes</b> <span class="lp-tag">High priority</span><ul><li>Publish an Eastgate service page</li><li>Link it from your home page and Maps profile</li><li>Ask 5 Eastgate customers for reviews</li></ul></div>
+    <div class="gta-task"><b>Riverside · 1,400 homes</b> <span class="lp-tag" style="background:#e9e6df;color:#444">Medium</span><ul><li>Match phone and hours on your site and Google</li><li>Add 20 photos from jobs in the area</li></ul></div>
+    <p class="lp-fine">Areas are ranked by how many homes and people live there, so you start where it pays most.</p></div></div>
+  <div class="gta-more"><div><b>Homes reached</b><span>How many homes you show up for in the top 3, and where the biggest untapped areas are.</span></div><div><b>Revenue-lost meter</b><span>Turns missed spots into an estimated dollar figure from your own job value.</span></div><div><b>Profile consistency</b><span>Alerts you when your phone, address or hours stop matching your website.</span></div><div><b>Client-ready reports</b><span>White-label report links with change since last report, in your branding.</span></div></div>
+  <p class="lp-fine" style="margin-top:14px">Grid-to-Action tools are part of the Agency plan, free to use with no extra credits. Every plan includes the grid scans and heatmaps.</p>
+  <div class="lp-cta" style="margin-top:14px"><button class="primary" data-lp="start">Choose a plan</button><button class="secondary" data-lp="explore">Explore with sample data</button></div></div></section>
  <section class="lp-sec" id="lp-try"><div class="lp-wrap"><div class="lp-grid2"><div><span class="eyebrow">Try it now</span><h2>See a sample scan for your business</h2>
   <p class="lp-sub">Type your business and a search your customers use. This shows what a Gridlocal scan looks like. It is a sample, not your real ranking.</p>
   <form id="lp-try-form" class="lp-tryform"><label>Business name<input id="lp-try-name" maxlength="60" value="Maple Street Plumbing" autocomplete="off"></label><label>Search keyword<input id="lp-try-kw" maxlength="60" value="plumber near me" autocomplete="off"></label><label>Grid size<select id="lp-try-size"><option value="5">5 × 5</option><option value="7" selected>7 × 7</option><option value="9">9 × 9</option></select></label><button class="primary" type="submit">Show sample scan ↗</button></form></div>
   <div class="lp-card" id="lp-try-out" aria-live="polite"></div></div></div></section>
- <section class="lp-sec alt" id="lp-how"><div class="lp-wrap"><span class="eyebrow">How it works</span><h2>From a business name to a ranking map in minutes</h2>
+ <section class="lp-sec alt" id="lp-how"><div class="lp-wrap"><span class="eyebrow">How it works</span><h2>From a business name to a plan of action</h2>
   <div class="lp-grid3" style="margin-top:22px">
    <div class="lp-card lp-step"><b>1</b><h3>Add your business</h3><p>Search for it the way you would on Google Maps. We fill in the address and link the listing for you.</p></div>
    <div class="lp-card lp-step"><b>2</b><h3>Run a grid scan</h3><p>Pick a keyword, a grid from 3 × 3 to 11 × 11 and a radius. We check your ranking at every point, on the platform you choose.</p></div>
-   <div class="lp-card lp-step"><b>3</b><h3>Find the gaps</h3><p>Read the heatmap, open any point to see who outranks you there, and track your progress scan after scan.</p></div></div></div></section>
+   <div class="lp-card lp-step"><b>3</b><h3>Turn gaps into actions</h3><p>Read the heatmap, open any point to see who outranks you and why, then follow the plan: which areas to expand into and what to fix first.</p></div></div></div></section>
  <section class="lp-sec alt" id="lp-features"><div class="lp-wrap"><div class="lp-grid2"><div><span class="eyebrow">What you get</span><h2>Reports you can act on</h2>
   <p class="lp-sub">Every scan becomes a heatmap and a report. This is a sample, so you know what to expect before you sign up.</p>
-  <ul class="lp-list"><li>Color-coded ranking heatmap on a real map</li><li>Point insights: click any point to see the businesses ranking around you</li><li>Average rank, top-3 coverage and points found for every scan</li><li>Scan history with trends, plus top competitors across scans</li><li>Campaigns: many locations and keywords in one run</li><li>CSV export of any scan</li><li>Saved scan spots, address search and drag-to-move scan center</li></ul></div>
+  <ul class="lp-list"><li>Color-coded ranking heatmap on a real map</li><li>Grid-to-Action: competitor X-ray, radius-expansion plan and homes reached (Agency plan)</li><li>Point insights: click any point to see the businesses ranking around you</li><li>Average rank, top-3 coverage and points found for every scan</li><li>Scan history with trends, plus top competitors across scans</li><li>Campaigns: many locations and keywords in one run</li><li>CSV export of any scan</li><li>Saved scan spots, address search and drag-to-move scan center</li></ul></div>
   <div class="lp-card"><span class="eyebrow">Sample report</span><h3 style="margin-top:6px">Juniper Dental · dentist near me</h3>
    <div class="lp-stats"><div><span>Average rank</span><strong>${avg}</strong></div><div><span>Top 3 coverage</span><strong>${top3}%</strong></div><div><span>Points found</span><strong>49 / 49</strong></div><div><span>Coverage</span><strong>3.6 km</strong></div></div>
    <div class="lp-bars"><div><span>Rank 1–3</span><i class="lp-g" style="width:${top3}%"></i>${top3}%</div><div><span>Rank 4–7</span><i class="lp-l" style="width:${Math.round(100 * all.filter(r => r > 3 && r <= 7).length / 49)}%"></i></div><div><span>Rank 8–10</span><i class="lp-y" style="width:${Math.round(100 * all.filter(r => r > 7 && r <= 10).length / 49)}%"></i></div><div><span>Rank 11+</span><i class="lp-o" style="width:${Math.round(100 * all.filter(r => r > 10).length / 49)}%"></i></div></div>
