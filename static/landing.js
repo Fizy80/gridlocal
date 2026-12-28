@@ -57,7 +57,7 @@
  root.id = 'landing'; root.hidden = true;
  root.innerHTML = `
  <header class="lp-nav"><div class="lp-wrap"><a class="brand" href="/"><span class="logo">◉</span><span>gridlocal<span class="brand-dot">.</span></span></a>
-  <nav><a href="#lp-gta">Grid-to-Action</a><a href="#lp-how">How it works</a><a href="#lp-features">Features</a><a href="#lp-pricing">Pricing</a><a href="#lp-faq">FAQ</a></nav>
+  <nav><a href="#lp-gta">Grid-to-Action</a><a href="#lp-aisample">AI search</a><a href="#lp-how">How it works</a><a href="#lp-features">Features</a><a href="#lp-pricing">Pricing</a><a href="#lp-faq">FAQ</a></nav>
   <div class="lp-actions"><button class="secondary" data-lp="signin">Sign in</button><button class="primary" data-lp="start">Get started</button></div></div></header>
  <section class="lp-hero"><div class="lp-wrap"><div>
   <span class="eyebrow">Grid-to-Action local SEO</span>
@@ -114,6 +114,12 @@
    <div class="lp-stats"><div><span>Average rank</span><strong>${avg}</strong></div><div><span>Top 3 coverage</span><strong>${top3}%</strong></div><div><span>Points found</span><strong>49 / 49</strong></div><div><span>Coverage</span><strong>3.6 km</strong></div></div>
    <div class="lp-bars"><div><span>Rank 1–3</span><i class="lp-g" style="width:${top3}%"></i>${top3}%</div><div><span>Rank 4–7</span><i class="lp-l" style="width:${Math.round(100 * all.filter(r => r > 3 && r <= 7).length / 49)}%"></i></div><div><span>Rank 8–10</span><i class="lp-y" style="width:${Math.round(100 * all.filter(r => r > 7 && r <= 10).length / 49)}%"></i></div><div><span>Rank 11+</span><i class="lp-o" style="width:${Math.round(100 * all.filter(r => r > 10).length / 49)}%"></i></div></div>
    <p class="lp-fine" style="margin-top:12px">Fictional business, sample data.</p></div></div></div></section>
+
+ <section class="lp-sec" id="lp-aisample"><div class="lp-wrap"><span class="eyebrow">AI search, on the same grid</span><h2>See whether AI recommends you, street by street</h2>
+  <p class="lp-sub">AI Mode and AI Overviews write an answer instead of listing businesses, so Gridlocal checks every grid point for whether your business is named in that answer, and which sources the answer cites. Fictional business, sample data. ChatGPT and Gemini checks are coming soon and are not shown here.</p>
+  <div class="gta-tabs" role="tablist"><button type="button" class="on" data-ai="ai_mode" role="tab">Google AI Mode</button><button type="button" data-ai="ai_overviews" role="tab">Google AI Overviews</button></div>
+  <div class="gta-ai"><div class="lp-card"><span class="gta-n" id="ai-cap">AI Mode · “emergency plumber near me”</span><div class="lp-map gta-mini" id="ai-grid"></div><div class="lp-legend"><span style="--c:#3fcf8e">Named in the answer</span><span style="--c:#ef6a5e">Not named</span></div><p class="lp-fine"><b>Click any point</b> to read the answer Google gave there.</p></div>
+   <div class="lp-card" id="ai-answer" aria-live="polite"></div></div></div></section>
  <section class="lp-sec" id="lp-ai"><div class="lp-wrap"><div class="lp-grid2"><div class="lp-card"><span class="eyebrow">Beyond the map pack</span><h3 style="margin-top:6px">Track AI search too</h3><p>People now ask AI for local recommendations. Gridlocal scans Google AI Mode and AI Overviews on the same grid, so you can see whether you are being recommended there, not just listed. ChatGPT and Gemini checks are coming soon.</p></div>
   <div class="lp-card"><span class="eyebrow">Credits, not surprises</span><h3 style="margin-top:6px">See the cost before every scan</h3><p>Each plan includes monthly credits. The cost of a scan is shown before you run it, and you can buy extra credit packs any time without changing plan. Bought credits never expire.</p></div></div></div></section>
  <section class="lp-sec alt" id="lp-pricing"><div class="lp-wrap"><span class="eyebrow">Pricing</span><h2>Pick a plan to get started</h2><p class="lp-sub">Choose a plan, create your account, then pay securely with Stripe. All prices in US dollars (USD).</p>
@@ -151,6 +157,30 @@
    <p class="lp-fine" style="margin:10px 0 12px">Each weak spot gets a plan with Grid-to-Action. Sample data, not your real ranking.</p>
    <button class="primary" type="button" data-lp="start">Choose a plan, scan my business</button> <a class="secondary" href="#lp-gta" style="padding:10px 14px;border-radius:99px;display:inline-block">See the plan for a weak spot</a>`;
  });
+ // AI sample: AI platforms return an answer, not a rank, so each point is either named in the answer or not.
+ const AI = {
+  ai_mode: { kw: 'emergency plumber near me', label: 'AI Mode', mask: (r, x, y) => r <= 4 || (r <= 6 && (x + y) % 2 === 0),
+   answer: (m, x, y) => m ? `For a burst pipe tonight, these local plumbers are available now: <mark>Maple Street Plumbing</mark> (24/7, rated 4.8), Harbour Drain Co. and Northline Pipe & Heat. Shut off your main water valve first, then call one of them.` : `A few local options for an emergency plumber: Harbour Drain Co. (24/7), Northline Pipe & Heat and Riverside Plumbing. Shut off your main water valve first.`,
+   sources: m => m ? ['maplestreetplumbing.example', 'harbourdrain.example', 'localreviews.example'] : ['harbourdrain.example', 'northlinepipe.example', 'localreviews.example'] },
+  ai_overviews: { kw: 'how much does a plumber cost', label: 'AI Overviews', mask: (r, x, y) => r <= 3 || (r <= 5 && (x * 2 + y) % 3 === 0),
+   answer: (m, x, y) => m ? `Most plumbers charge $75 to $150 an hour. In your area, <mark>Maple Street Plumbing</mark> publishes flat-rate pricing for common jobs, which makes quotes easier to compare.` : `Most plumbers charge $75 to $150 an hour, plus parts. Prices vary by job and time of day, so get two or three quotes.`,
+   sources: m => m ? ['maplestreetplumbing.example', 'homeadvice.example'] : ['homeadvice.example', 'costguide.example'] }
+ };
+ let aiKey = 'ai_mode', aiSel = [3, 3];
+ function aiDraw() {
+  const cfgA = AI[aiKey], named = GRID.flatMap((row, y) => row.map((r, x) => cfgA.mask(r, x, y)));
+  $('ai-cap').textContent = cfgA.label + ' · “' + cfgA.kw + '”';
+  $('ai-grid').innerHTML = GRID.flatMap((row, y) => row.map((r, x) => { const m = cfgA.mask(r, x, y); return `<i role="button" tabindex="0" data-ax="${x}" data-ay="${y}" class="${m ? 'lp-g' : 'lp-r'}${x === aiSel[0] && y === aiSel[1] ? ' sel' : ''}">${m ? '✓' : '–'}</i>`; })).join('');
+  const [x, y] = aiSel, m = named[y * 7 + x], n = named.filter(Boolean).length;
+  $('ai-answer').innerHTML = `<span class="eyebrow">Sample answer at this point</span><p class="gta-q">“${E(cfgA.kw)}”</p><div class="gta-ans">${cfgA.answer(m, x, y)}</div>
+   <p style="margin:10px 0 4px"><span class="lp-tag"${m ? '' : ' style="background:#ef6a5e"'}>${m ? 'Your business is named here' : 'Your business is not named here'}</span></p>
+   <p class="lp-fine" style="margin:6px 0 2px">Sources cited: ${cfgA.sources(m).map(E).join(', ')}</p>
+   <div class="lp-stats" style="margin-top:12px"><div><span>Named at</span><strong>${n} of 49</strong></div><div><span>Coverage</span><strong>${Math.round(100 * n / 49)}%</strong></div></div>
+   <p class="lp-fine" style="margin-top:8px">Real scans show the answer text and cited sources for every point, and track them over time. Sample data.</p>`;
+ }
+ if ($('ai-grid')) aiDraw();
+ root.addEventListener('click', e => { const tb = e.target.closest('[data-ai]'); if (tb) { aiKey = tb.dataset.ai; root.querySelectorAll('[data-ai]').forEach(b => b.classList.toggle('on', b === tb)); aiDraw(); return; } const c = e.target.closest('[data-ax]'); if (c) { aiSel = [+c.dataset.ax, +c.dataset.ay]; aiDraw(); } });
+ root.addEventListener('keydown', e => { const c = e.target.closest && e.target.closest('[data-ax]'); if (c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); aiSel = [+c.dataset.ax, +c.dataset.ay]; aiDraw(); } });
  const gtaShow = c => { root.querySelectorAll('.gta-mini i.sel').forEach(n => n.classList.remove('sel', 'gta-hot')); c.classList.add('sel', 'gta-hot'); $('gta-act').innerHTML = gtaAct(+c.dataset.gx, +c.dataset.gy); };
  if ($('gta-act')) gtaShow(root.querySelector('[data-gx="6"][data-gy="6"]'));
  root.addEventListener('click', e => { const c = e.target.closest('[data-gx]'); if (c) { once('click_gta_spot'); gtaShow(c); } });
