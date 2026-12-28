@@ -117,6 +117,9 @@ def live_allowed(who):
         return True
     return not isinstance(who, str) and who['plan'] in PLANS and customer_live_open()
 
+TRACK_EVENTS = ('view_landing', 'view_gta', 'click_gta_spot', 'view_before_after', 'hero_try', 'pick_plan')
+
+
 def is_admin(email):
     """Listed owner accounts have no monthly credit or location limit. Provider-side limits still apply."""
     return email.lower() in owner_emails()
@@ -877,6 +880,15 @@ class Handler(BaseHTTPRequestHandler):
                 account = self.account(c)
                 if not account:
                     return self.respond({'error': 'Please sign in.'}, 401)
+                if path == '/api/admin/track':
+                    if not is_admin(account['email']):
+                        return self.respond({'error': 'Not allowed.'}, 403)
+                    rows = c.execute("SELECT key, results FROM serp_cache WHERE key LIKE 'track:%' ORDER BY key DESC LIMIT 400").fetchall()
+                    out = {}
+                    for r in rows:
+                        _, day, ev = r['key'].split(':', 2)
+                        out.setdefault(day, {})[ev] = int(r['results'])
+                    return self.respond({'days': out})
                 if self.headers.get('X-View-As') and is_admin(account['email']):
                     # Admin preview: every read below runs as the chosen sample plan or customer. Writes are refused in do_POST.
                     account, _ = extras.resolve_view_as(self, c, self.headers.get('X-View-As'))
@@ -944,6 +956,16 @@ class Handler(BaseHTTPRequestHandler):
             advance = re.fullmatch(r'/api/scans/([0-9a-f]{32})/advance', path)
             if advance:
                 return self.advance(advance.group(1))
+            if path == '/api/track':
+                # Privacy-friendly landing counts: only an allowlisted event name and today's date are stored. No IP, cookie or identity.
+                ev = data.get('event')
+                if ev not in TRACK_EVENTS:
+                    return self.respond({'error': 'Unknown event.'}, 400)
+                with connect() as c:
+                    c.execute("INSERT INTO serp_cache(key,created,results) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET results=CAST(CAST(serp_cache.results AS INTEGER)+1 AS TEXT)",
+                              (f"track:{time.strftime('%Y-%m-%d', time.gmtime())}:{ev}", time.time(), '1'))
+                    c.commit()
+                return self.respond({'ok': True})
             if path == '/api/keyword-volumes':
                 return self.keyword_volumes_api(data)
             if path == '/api/google':

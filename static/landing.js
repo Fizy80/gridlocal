@@ -62,8 +62,10 @@
   <h1>Don't just see the gaps. <em>Close them.</em></h1>
   <p class="lead">Gridlocal scans your Google Maps, Apple Maps and Google AI rankings from a grid of points around your business. Then it turns every weak spot into a clear next step: which area to expand into, why a rival is ahead, and what to fix first.</p>
   <div class="lp-cta"><button class="primary" data-lp="start">Choose a plan</button><button class="secondary" data-lp="explore">Explore with sample data</button></div>
+  <form id="lp-hero-form" class="lp-tryform lp-hero-try"><label>Your business<input id="lp-hero-name" maxlength="60" placeholder="Maple Street Plumbing" autocomplete="off"></label><label>Search customers use<input id="lp-hero-kw" maxlength="60" placeholder="plumber near me" autocomplete="off"></label><button class="primary" type="submit">See it on my business</button></form>
+  <p class="lp-fine">Free sample scan, no sign-up. Sample data made up from what you type.</p>
   <p class="lp-fine" id="lp-from">Plans billed monthly or annually. All prices in USD.</p></div>
-  <div class="lp-card" aria-label="Sample ranking heatmap"><span class="eyebrow">Sample scan</span><h3 style="margin-top:6px">“dentist near me” · 7 × 7 grid</h3>
+  <div class="lp-card" id="lp-hero-card" aria-label="Sample ranking heatmap"><span class="eyebrow">Sample scan</span><h3 style="margin-top:6px">“dentist near me” · 7 × 7 grid</h3>
    <div class="lp-map">${cells}</div>
    <div class="lp-cap"><span>Fictional business, sample data</span><span>Average rank ${avg} · Top 3 at ${top3}% of points</span></div>
    <div class="lp-legend"><span style="--c:#3fcf8e">1–3</span><span style="--c:#a8d94a">4–7</span><span style="--c:#f6cf4d">8–10</span><span style="--c:#ff9a4d">11–20</span><span style="--c:#ef6a5e">21+ / not found</span></div></div></div></section>
@@ -129,9 +131,25 @@
  root.addEventListener('submit', e => { if (e.target.id === 'lp-try-form') { e.preventDefault(); renderTry(); } });
  root.addEventListener('change', e => { if (e.target.id === 'lp-try-size') renderTry(); });
  renderTry();
+
+ const track = ev => { try { fetch('/api/track', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event: ev }), keepalive: true }); } catch (_) {} };
+ const seen = {};
+ const once = ev => { if (!seen[ev]) { seen[ev] = 1; track(ev); } };
+ once('view_landing');
+ if ('IntersectionObserver' in window) { const io = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) { once(en.target.id === 'lp-gta' ? 'view_gta' : 'view_before_after'); io.unobserve(en.target); } }), { threshold: 0.3 }); ['lp-gta', 'lp-ba'].forEach(id => { const n = $(id); if (n) io.observe(n); }); }
+ root.addEventListener('submit', e => {
+  if (e.target.id !== 'lp-hero-form') return; e.preventDefault(); once('hero_try');
+  const name = ($('lp-hero-name').value || 'Your business').trim().slice(0, 60), kw = ($('lp-hero-kw').value || 'near me').trim().slice(0, 60), g = sampleScan(name, kw, 7);
+  const top = Math.round(100 * g.filter(v => v <= 3).length / g.length), a = (g.reduce((p, q) => p + q, 0) / g.length).toFixed(1);
+  const weak = g.filter(v => v > 10).length;
+  $('lp-hero-card').innerHTML = `<span class="eyebrow">Sample scan</span><h3 style="margin-top:6px">${E(name)} · “${E(kw)}”</h3><div class="lp-map">${g.map((v, i) => `<i class="${cls(v)}${i === 24 ? ' me' : ''}">${v > 20 ? '20+' : v}</i>`).join('')}</div>
+   <div class="lp-cap"><span>Average rank ${a} · Top 3 at ${top}% of points</span><span>${weak} weak spots</span></div>
+   <p class="lp-fine" style="margin:10px 0 12px">Each weak spot gets a plan with Grid-to-Action. Sample data, not your real ranking.</p>
+   <button class="primary" type="button" data-lp="start">Choose a plan, scan my business</button> <a class="secondary" href="#lp-gta" style="padding:10px 14px;border-radius:99px;display:inline-block">See the plan for a weak spot</a>`;
+ });
  const gtaShow = c => { root.querySelectorAll('.gta-mini i.sel').forEach(n => n.classList.remove('sel', 'gta-hot')); c.classList.add('sel', 'gta-hot'); $('gta-act').innerHTML = gtaAct(+c.dataset.gx, +c.dataset.gy); };
  if ($('gta-act')) gtaShow(root.querySelector('[data-gx="6"][data-gy="6"]'));
- root.addEventListener('click', e => { const c = e.target.closest('[data-gx]'); if (c) gtaShow(c); });
+ root.addEventListener('click', e => { const c = e.target.closest('[data-gx]'); if (c) { once('click_gta_spot'); gtaShow(c); } });
  root.addEventListener('keydown', e => { const c = e.target.closest && e.target.closest('[data-gx]'); if (c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); gtaShow(c); } });
 
  function plansHtml() {
@@ -143,7 +161,7 @@
    return `<div class="lp-card lp-plan${pop ? ' pop' : ''}">${pop ? '<span class="lp-tag">MOST POPULAR</span>' : ''}<h3>${E(p.name)}</h3>
     <div class="price">${price ? money(price) : '$0'}<small> USD / month</small></div>
     <p class="lp-fine">${annual ? `Billed ${money(p.annual_price)} a year` : `or ${money(p.annual_monthly)}/mo billed yearly`}</p>
-    <ul class="lp-list"><li>${p.credits.toLocaleString()} scan credits every month</li><li>About ${Math.floor(p.credits / scan).toLocaleString()} full 7 × 7 map scans</li><li>${p.locations} business location${p.locations > 1 ? 's' : ''}</li><li>Heatmaps, insights, history, CSV export</li>${cfg.real_scans ? '<li>Real ranking data on every scan</li>' : ''}<li>Buy extra credit packs any time</li></ul>
+    <ul class="lp-list"><li>${id === 'agency' ? '<b>Full Grid-to-Action:</b> competitor X-ray, radius plan, homes reached, client reports' : '<b>Grid-to-Action starts here:</b> see every weak spot on the grid (plan tools on Agency)'}</li><li>${p.credits.toLocaleString()} scan credits every month</li><li>About ${Math.floor(p.credits / scan).toLocaleString()} full 7 × 7 map scans</li><li>${p.locations} business location${p.locations > 1 ? 's' : ''}</li><li>Heatmaps, insights, history, CSV export</li>${cfg.real_scans ? '<li>Real ranking data on every scan</li>' : ''}<li>Buy extra credit packs any time</li></ul>
     <button class="${pop ? 'primary' : 'secondary'} full" data-pick="${id}">Choose ${E(p.name)}</button></div>`;
   };
   return ids.map(id => card(id, cfg.plans[id], id === 'growth')).join('');
@@ -196,6 +214,7 @@
  }
  root.addEventListener('click', e => {
   const b = e.target.closest('[data-lp],[data-pick],[data-int]'); if (!b) return;
+  if (b.dataset.pick) once('pick_plan');
   if (b.dataset.int) { interval = b.dataset.int; render(); return; }
   if (b.dataset.pick) return pick(b.dataset.pick);
   const a = b.dataset.lp;
