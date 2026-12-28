@@ -188,11 +188,20 @@
    <h3 style="margin:0 0 8px">Margin by plan if every credit is used on the most expensive platform</h3><table class="adm-table" style="max-width:760px"><thead><tr><th>Plan</th><th>Price</th><th>Credits</th><th>Price / credit</th><th>Worst-case cost</th><th>Worst-case margin</th><th>Annual price</th><th>Annual margin (min ${d.annual_min_margin_pct}%)</th></tr></thead><tbody>${plans}</tbody></table>
    ${guard}<p class="adm-note">${esc(d.note)}</p>`;
  }
+ let trackData = null;
+ const TRACK_LABELS = [['view_landing', 'Visited the homepage'], ['hero_try', 'Used the hero sample box'], ['view_gta', 'Reached Grid-to-Action'], ['click_gta_spot', 'Clicked a grid spot'], ['view_before_after', 'Reached before/after'], ['pick_plan', 'Picked a plan']];
+ function trackPanel() {
+  if (!trackData) return '';
+  const days = Object.keys(trackData.days || {}).sort().reverse().slice(0, 7);
+  if (!days.length) return '<div class="adm-card" style="margin:0 0 22px"><h3>Homepage visitors</h3><p class="adm-note">No homepage counts yet.</p></div>';
+  const sum = ev => days.reduce((n, d) => n + ((trackData.days[d] || {})[ev] || 0), 0), base = sum('view_landing') || 1;
+  return `<div class="adm-card" style="margin:0 0 22px"><h3>Homepage visitors, last ${days.length} days</h3><table class="adm-table"><tr><th>Step</th><th>Visits</th><th>Share of visitors</th>${days.map(d => `<th>${esc(d.slice(5))}</th>`).join('')}</tr>${TRACK_LABELS.map(([ev, label]) => `<tr><td>${label}</td><td>${sum(ev)}</td><td>${Math.round(100 * sum(ev) / base)}%</td>${days.map(d => `<td>${(trackData.days[d] || {})[ev] || 0}</td>`).join('')}</tr>`).join('')}</table><p class="adm-note">Counts only, once per visit. No IP addresses, cookies or identities are stored.</p></div>`;
+ }
  function draw() {
   if (!data) return;
   const focus = document.activeElement && ['adm-search', 'sf-customer'].includes(document.activeElement.id) ? document.activeElement.id : null;
   const body = tab === 'scans' ? scansView() : tab === 'aitest' ? aiTestView() : tab === 'economics' ? econView(econ)
-   : attention(data) + providerPanel(providers) + cards(data.kpis) + plansTable(data.plans) + renewalsPanel(data.renewals) + customersTable(data.customers) + `<p class="adm-note">${esc(data.note)}</p>`;
+   : attention(data) + providerPanel(providers) + cards(data.kpis) + trackPanel() + plansTable(data.plans) + renewalsPanel(data.renewals) + customersTable(data.customers) + `<p class="adm-note">${esc(data.note)}</p>`;
   section.innerHTML = tabs() + body;
   if (focus) { const i = document.getElementById(focus); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
  }
@@ -253,7 +262,7 @@
 
  async function load() {
   if (loading) return; loading = true;
-  try { data = await api('admin/overview'); loadedAt = Date.now(); draw(); if (!providers) loadProviders(); } catch (e) { section.innerHTML = '<p class="muted">Could not load the admin data. ' + esc(e.message) + '</p>'; } finally { loading = false; }
+  try { data = await api('admin/overview'); loadedAt = Date.now(); api('admin/track').then(r => { trackData = r; draw(); }, () => {}); draw(); if (!providers) loadProviders(); } catch (e) { section.innerHTML = '<p class="muted">Could not load the admin data. ' + esc(e.message) + '</p>'; } finally { loading = false; }
  }
 
  // Show the nav button for the owner only, and refresh while the section is open.

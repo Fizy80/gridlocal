@@ -41,7 +41,9 @@
   }
   return grid;
  }
+
  function renderTry() {
+  if (typeof $('lp-try-name').value === 'string' && $('lp-try-name').dataset.touched) sessionStorage.setItem('gl_biz', $('lp-try-name').value.trim().slice(0, 60));
   const name = ($('lp-try-name').value || 'Your business').trim().slice(0, 60), kw = ($('lp-try-kw').value || 'near me').trim().slice(0, 60), n = Number($('lp-try-size').value) || 7;
   const g = sampleScan(name, kw, n), top = Math.round(100 * g.filter(v => v <= 3).length / g.length), a = (g.reduce((p, q) => p + q, 0) / g.length).toFixed(1);
   const rate = (cfg && cfg.credit_rates && cfg.credit_rates.google_maps) || 2;
@@ -128,6 +130,7 @@
  <section class="lp-wrap"><div class="lp-final"><h2>Know where you stand in every neighborhood</h2><p>Pick a plan and your workspace is ready in a minute.</p><div class="lp-cta" style="justify-content:center"><button class="primary" style="background:var(--orange)" data-lp="start">Choose a plan</button><button class="secondary" data-lp="signin">Sign in</button></div></div></section>
  <footer class="lp-foot"><div class="lp-wrap">© Gridlocal · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></div></footer>`;
  document.body.prepend(root);
+ root.addEventListener('input', e => { if (e.target.id === 'lp-try-name') e.target.dataset.touched = '1'; });
  root.addEventListener('submit', e => { if (e.target.id === 'lp-try-form') { e.preventDefault(); renderTry(); } });
  root.addEventListener('change', e => { if (e.target.id === 'lp-try-size') renderTry(); });
  renderTry();
@@ -139,6 +142,7 @@
  if ('IntersectionObserver' in window) { const io = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) { once(en.target.id === 'lp-gta' ? 'view_gta' : 'view_before_after'); io.unobserve(en.target); } }), { threshold: 0.3 }); ['lp-gta', 'lp-ba'].forEach(id => { const n = $(id); if (n) io.observe(n); }); }
  root.addEventListener('submit', e => {
   if (e.target.id !== 'lp-hero-form') return; e.preventDefault(); once('hero_try');
+  if ($('lp-hero-name').value.trim()) sessionStorage.setItem('gl_biz', $('lp-hero-name').value.trim().slice(0, 60));
   const name = ($('lp-hero-name').value || 'Your business').trim().slice(0, 60), kw = ($('lp-hero-kw').value || 'near me').trim().slice(0, 60), g = sampleScan(name, kw, 7);
   const top = Math.round(100 * g.filter(v => v <= 3).length / g.length), a = (g.reduce((p, q) => p + q, 0) / g.length).toFixed(1);
   const weak = g.filter(v => v > 10).length;
@@ -202,6 +206,8 @@
   const registering = !$('name-label').hidden;
   if (register !== registering) $('auth-toggle').click();
   chip();
+  const biz = sessionStorage.getItem('gl_biz'), nm = document.querySelector('#auth-form [name=name]');
+  if (register && biz && nm && !nm.value) setTimeout(() => { if (!nm.value) nm.value = biz; }, 0);
  }
  function showLanding(hash) {
   landing = true; $('auth').hidden = true; root.hidden = false;
