@@ -905,8 +905,12 @@ class Handler(BaseHTTPRequestHandler):
             secret = os.environ.get('CRON_SECRET', '')
             if secret and not hmac.compare_digest(self.headers.get('Authorization', ''), 'Bearer ' + secret):
                 return self.respond({'error': 'Not allowed.'}, 401)
-            import agency
+            import agency, freescan
             with connect() as c:
+                try:
+                    freescan.followups(self, c)
+                except Exception:
+                    pass   # a mail problem must never stop the scheduled scans
                 return agency.cron(self, c)
         if path.startswith('/api/public-report/'):
             import agency
@@ -1017,6 +1021,11 @@ class Handler(BaseHTTPRequestHandler):
             if m_adv:
                 import freescan
                 return freescan.advance(self, m_adv.group(1))
+            if path in ('/api/free-scan/confirm', '/api/free-scan/stop'):
+                import freescan
+                with connect() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    return (freescan.confirm_with if path.endswith('confirm') else freescan.stop)(self, c, data)
             if path == '/api/free-scan/start':
                 import freescan
                 with connect() as c:

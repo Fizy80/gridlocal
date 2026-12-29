@@ -48,7 +48,7 @@ def items(handler, c):
         it('support', 'Trust', 'Support email shown on privacy and terms pages', _flag('SUPPORT_EMAIL'), 'SUPPORT_EMAIL is set.' if _flag('SUPPORT_EMAIL') else 'Not set.', 'Add SUPPORT_EMAIL in Vercel.', optional=True),
         it('cron', 'Trust', 'Scheduled scans protected (CRON_SECRET)', _flag('CRON_SECRET'), 'CRON_SECRET is set.' if _flag('CRON_SECRET') else 'Not set. The cron route only runs due schedules, which is safe but open.', 'Add CRON_SECRET in Vercel.', optional=True),
         it('google', 'Growth', 'Google sign-in and Search Console keys', google_gsc.configured(), 'Search Console is configured.' if google_gsc.configured() else 'Search Console features stay hidden.', 'Add GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and TOKEN_ENCRYPTION_KEY in Vercel.', optional=True),
-        it('freescan', 'Growth', 'Free live 7x7 check open to visitors', fs['enabled'], 'On, cap %d a day (about $%.2f)' % (fs['daily_cap'], fs['daily_cap'] * 0.098) if fs['enabled'] else 'Off. Visitors cannot run a free check.', 'Switch it on in the box below.', optional=True),
+        it('freescan', 'Growth', 'Free live 7x7 check open to visitors', fs['enabled'] and srv.emailer.enabled(), 'On, cap %d a day (about $%.2f)' % (fs['daily_cap'], fs['daily_cap'] * 0.098) if fs['enabled'] else ('Switched on but closed: email sending is not set up, and visitors must confirm by email.' if fs['enabled'] else 'Off. Visitors cannot run a free check.'), 'Switch it on in the box below.', optional=True),
     ]
     for k, title, how in MANUAL:
         ok = bool(done.get(k, {}).get('done'))

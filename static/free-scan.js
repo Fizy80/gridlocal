@@ -25,9 +25,9 @@
   <form class="card" id="f" autocomplete="off">
    <label for="biz">Your business</label><div class="pick"><input id="biz" placeholder="Start typing your business name and city"><ul id="sug" hidden></ul></div><div class="chosen" id="chosen"></div>
    <label for="kw">What should customers search for?</label><input id="kw" placeholder="e.g. roof repair" maxlength="120" required>
-   <label for="em">Email (we send nothing but your result link)</label><input id="em" type="email" placeholder="you@example.com" required>
-   <button id="go" type="submit">Run my free check</button><div id="msg"></div>
-   <p class="note">One free check per email and per network each day. Your email is used for this check and a short follow-up about it. See our <a href="/privacy">privacy policy</a>.</p>
+   <label for="em">Email (we send a link to confirm it, then your result)</label><input id="em" type="email" placeholder="you@example.com" required>
+   <button id="go" type="submit">Send me the confirmation link</button><div id="msg"></div>
+   <p class="note">One free check per email and per network each day. Your email is used to confirm this check, send your result and one follow-up three days later; every email has a stop link. See our <a href="/privacy">privacy policy</a>.</p>
   </form>`;
   const biz = document.getElementById('biz'), sug = document.getElementById('sug');
   biz.addEventListener('input', () => { picked = null; document.getElementById('chosen').textContent = ''; clearTimeout(timer); timer = setTimeout(suggest, 250); });
@@ -65,7 +65,23 @@
   go.disabled = true; msg.innerHTML = '';
   const r = await post('/api/free-scan/start', { ...picked, keyword: document.getElementById('kw').value, email: document.getElementById('em').value });
   if (!r.ok) { go.disabled = false; msg.innerHTML = `<div class="err">${esc(r.data.error || 'Something went wrong. Please try again.')}</div>`; return; }
-  location.hash = r.data.token; token = r.data.token; poll();
+  const f = document.getElementById('f'), em = document.getElementById('em').value;
+  f.innerHTML = '<h2 style="margin-top:0">Check your email</h2><p>We sent a confirmation link to <b>' + esc(em) + '</b>. Open it to run your check. This keeps the free checks for real businesses. The link works once and lasts 24 hours.</p><p class="note">Nothing arrived? Look in spam, or <a href="/free-scan">start again</a>.</p>';
+ }
+
+ function confirmView(v) {
+  app.innerHTML = '<h1>One more step</h1><div class="card"><p>Press the button to run your free live ranking check. It takes about a minute.</p><button id="cf">Run my free check</button><div id="msg"></div></div>';
+  document.getElementById('cf').addEventListener('click', async () => {
+   const b = document.getElementById('cf'); b.disabled = true;
+   const r = await post('/api/free-scan/confirm', { token: v });
+   if (!r.ok) { b.disabled = false; document.getElementById('msg').innerHTML = '<div class="err">' + esc(r.data.error || 'Something went wrong. Please try again.') + '</div>'; return; }
+   history.replaceState(null, '', '/free-scan#' + r.data.token); token = r.data.token; poll();
+  });
+ }
+
+ async function stopView(t) {
+  await post('/api/free-scan/stop', { token: t });
+  app.innerHTML = '<h1>Done</h1><div class="card"><p>You will not get any more emails about this check.</p></div>';
  }
 
  const color = r => r == null ? '#9aa0a6' : r <= 3 ? '#16a34a' : r <= 10 ? '#eab308' : r <= 20 ? '#f97316' : '#dc2626';
@@ -97,6 +113,8 @@
   <p class="note">Bookmark this page to come back to your result. Google Maps results change over time and by location.</p>`;
  }
 
- const h = location.hash.replace('#', '');
- if (/^[A-Za-z0-9_-]{10,40}$/.test(h)) { token = h; poll(); } else showForm();
+ const h = location.hash.replace('#', ''), q = new URLSearchParams(location.search);
+ if (q.get('v')) confirmView(q.get('v'));
+ else if (q.get('stop')) stopView(q.get('stop'));
+ else if (/^[A-Za-z0-9_-]{10,40}$/.test(h)) { token = h; poll(); } else showForm();
 })();
