@@ -132,6 +132,9 @@
  <section class="lp-sec alt" id="lp-pricing"><div class="lp-wrap"><span class="eyebrow">Pricing</span><h2>Pick a plan to get started</h2><p class="lp-sub">Choose a plan, create your account, then pay securely with Stripe. All prices in US dollars (USD).</p>
   <div class="lp-toggle" role="group" aria-label="Billing period"><button data-int="monthly" class="on">Monthly</button><button data-int="annual">Annual · save 20%</button></div>
   <div class="lp-plans" id="lp-plans"><p class="muted">Loading plans…</p></div>
+  <div class="lp-card" id="lp-perclient" style="margin-top:22px"><span class="eyebrow">For agencies</span><h3 style="margin:6px 0 4px">What does each client cost you?</h3><p class="lp-fine" style="margin:0 0 10px">Agencies think in clients, not credits. Enter yours and see the plan that covers them and the real price per client.</p>
+   <div class="lp-tryform" style="display:flex;gap:12px;flex-wrap:wrap"><label>Clients<input id="pc-clients" type="number" min="1" max="500" value="10" style="width:90px"></label><label>Scans per client each month<select id="pc-freq"><option value="1">Monthly (1)</option><option value="2">Twice a month (2)</option><option value="4" selected>Weekly (4)</option><option value="30">Daily (30)</option></select></label><label>Grid<select id="pc-size"><option value="5">5 × 5</option><option value="7" selected>7 × 7</option><option value="9">9 × 9</option></select></label></div>
+   <p id="pc-out" style="margin:12px 0 0;font-weight:600"></p></div>
   <p class="lp-fine" style="margin-top:14px" id="lp-rates"></p></div></section>
  <section class="lp-sec" id="lp-faq"><div class="lp-wrap lp-faq" style="max-width:820px"><span class="eyebrow">Questions</span><h2>Good to know</h2>
   <details><summary>What is a credit?</summary><p id="lp-credit-faq">Credits pay for scan points. Each grid point you scan uses credits, and the exact cost is shown before you run a scan.</p></details>
@@ -152,6 +155,7 @@
  const seen = {};
  const once = ev => { if (!seen[ev]) { seen[ev] = 1; track(ev); } };
  once('view_landing');
+ fetch('/api/free-scan/config').then(r => r.json()).then(c => { const cta = c && c.enabled && root.querySelector('.lp-hero .lp-cta'); if (cta && !root.querySelector('#lp-free-link')) cta.insertAdjacentHTML('beforeend', '<a id="lp-free-link" class="secondary" href="/free-scan" style="margin-left:10px;align-self:center;font-weight:700">Or try a free live check</a>'); }).catch(() => {});
  if ('IntersectionObserver' in window) { const io = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) { once(en.target.id === 'lp-gta' ? 'view_gta' : 'view_before_after'); io.unobserve(en.target); } }), { threshold: 0.3 }); ['lp-gta', 'lp-ba'].forEach(id => { const n = $(id); if (n) io.observe(n); }); }
  root.addEventListener('submit', e => {
   if (e.target.id !== 'lp-hero-form') return; e.preventDefault(); once('hero_try');
@@ -215,6 +219,7 @@
  const gtaShow = c => { root.querySelectorAll('.gta-mini i.sel').forEach(n => n.classList.remove('sel', 'gta-hot')); c.classList.add('sel', 'gta-hot'); $('gta-act').innerHTML = gtaAct(+c.dataset.gx, +c.dataset.gy); };
  if ($('gta-act')) gtaShow(root.querySelector('[data-gx="6"][data-gy="6"]'));
  root.addEventListener('click', e => { const c = e.target.closest('[data-gx]'); if (c) { once('click_gta_spot'); gtaShow(c); } });
+ root.addEventListener('input', e => { if (e.target.closest && e.target.closest('#lp-perclient')) perClient(); });
  root.addEventListener('keydown', e => { const c = e.target.closest && e.target.closest('[data-gx]'); if (c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); gtaShow(c); } });
 
  function plansHtml() {
@@ -231,8 +236,18 @@
   };
   return ids.map(id => card(id, cfg.plans[id], id === 'growth')).join('');
  }
+ function perClient() {
+  const out = $('pc-out'); if (!out || !cfg) return;
+  const n = Math.max(1, Math.min(500, Math.floor(Number($('pc-clients').value) || 1))), per = Number($('pc-freq').value), size = Number($('pc-size').value);
+  const rate = (cfg.credit_rates && cfg.credit_rates.google_maps) || 2, need = n * per * size * size * rate, annual = interval === 'annual';
+  const fit = Object.entries(cfg.plans).filter(([, p]) => p.credits >= need && (p.locations || 0) >= n).sort((a, b) => a[1].price - b[1].price)[0];
+  if (!fit) { out.textContent = `${n} clients at this pace need ${need.toLocaleString()} credits a month, more than one plan holds. Start with Agency and add credit packs, or scan less often.`; return; }
+  const p = fit[1], price = annual ? p.annual_monthly : p.price;
+  out.textContent = `${p.name} covers it: ${need.toLocaleString()} of ${p.credits.toLocaleString()} credits a month, ${money(price)} a month, about ${money(price / n)} per client${annual ? ' (billed yearly)' : ''}.`;
+ }
  function render() {
   const el = $('lp-plans'); if (el) el.innerHTML = plansHtml();
+  perClient();
   root.querySelectorAll('.lp-toggle button').forEach(b => b.classList.toggle('on', b.dataset.int === interval));
   if (cfg) {
    const r = cfg.credit_rates || {};

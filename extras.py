@@ -522,6 +522,11 @@ def handle_get(handler, c, account, path):
         return handler.respond({'platforms': platform_status(handler, c), 'admin': bool(_server(handler).is_admin(account['email']))})
     if path == '/api/usage-limit':
         return handler.respond(usage_limit(handler, c, account))
+    if path in ('/api/admin/golive', '/api/admin/free-scan'):
+        if not _server(handler).is_admin(account['email']):
+            return handler.respond({'error': 'Admins only.'}, 403)
+        import golive
+        return handler.respond(golive.state(handler, c))
     if path == '/api/admin/llm-live':
         if not _server(handler).is_admin(account['email']):
             return handler.respond({'error': 'Admins only.'}, 403)
@@ -624,6 +629,17 @@ def handle_post(handler, c, account, aid, path, data):
     m = re.match(r'^/api/scans/([0-9a-f]{32})/retry$', path)
     if m:
         return retry_failed_points(handler, c, account, aid, m.group(1))
+    if path in ('/api/admin/golive', '/api/admin/free-scan'):
+        if not _server(handler).is_admin(account['email']):
+            return handler.respond({'error': 'Admins only.'}, 403)
+        import golive, freescan
+        try:
+            if path == '/api/admin/free-scan':
+                freescan.set_config(c, data or {})
+                return handler.respond(golive.state(handler, c))
+            return handler.respond(golive.tick(handler, c, data))
+        except ValueError as ex:
+            return handler.respond({'error': str(ex)}, 400)
     if path == '/api/admin/llm-live':
         srv = _server(handler)
         if not srv.is_admin(account['email']):

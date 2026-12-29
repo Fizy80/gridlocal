@@ -28,7 +28,7 @@
  document.head.append(css);
 
  let data = null, loadedAt = 0, loading = false, sortKey = 'revenue', sortDir = -1, search = '';
- let tab = 'overview', providers = null, econ = null, econLoading = false, scansData = null, scansLoading = false, scanFilters = { customer: '', status: '', platform: '', mode: '', days: '30' }, openScanData = null;
+ let golive = null, tab = 'overview', providers = null, econ = null, econLoading = false, scansData = null, scansLoading = false, scanFilters = { customer: '', status: '', platform: '', mode: '', days: '30' }, openScanData = null;
  const PLATFORM_NAMES = { google_maps: 'Google Maps', apple_maps: 'Apple Maps', ai_mode: 'AI Mode', ai_overviews: 'AI Overviews', chatgpt: 'ChatGPT', gemini: 'Gemini' };
  const revenue = c => c.plan_price + c.pack_revenue;
  const sorters = { name: c => c.name.toLowerCase(), plan: c => c.plan_price, packs: c => c.packs, bought: c => c.credits_bought, revenue, usage: c => c.usage_pct, cost: c => c.month_cost, margin: c => c.month_margin, last: c => c.last_scan || '' };
@@ -97,9 +97,19 @@
   aiTest.busy = false; draw();
   const set = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; }; set('ai-kw', keep.kw); set('ai-loc', keep.loc); set('ai-biz', keep.biz);
  }
+ const GL_BADGE = { ok: ['#e8f5e9', '#2e7d32', 'Done'], todo: ['#fdecea', '#c4452a', 'To do'], manual: ['#fff4e0', '#8a5200', 'Tick when done'], optional: ['#eef0f3', '#5b6068', 'Optional'] };
+ function goLiveView() {
+  if (!golive) return '<p class="adm-note">Loading the checklist…</p>';
+  const groups = ['Scans', 'Payments', 'Trust', 'Growth', 'Click-test'], fs = golive.free_scan || {};
+  const row = r => { const b = GL_BADGE[r.status] || GL_BADGE.todo; return `<tr><td style="width:110px"><span style="background:${b[0]};color:${b[1]};border-radius:99px;padding:3px 10px;font-weight:700;font-size:12px;white-space:nowrap">${b[2]}</span></td><td><b>${esc(r.title)}</b>${r.owner_go ? ' <span style="background:#15171a;color:#fff;border-radius:99px;padding:2px 8px;font-size:11px">needs Hafiz’s go-ahead</span>' : ''}<br><span class="muted">${esc(r.detail)}</span>${r.status !== 'ok' && r.how ? `<br><small>${esc(r.how)}</small>` : ''}</td><td style="width:90px">${r.manual ? `<label><input type="checkbox" data-gltick="${r.id}" ${r.status === 'ok' ? 'checked' : ''}> done</label>` : ''}</td></tr>`; };
+  const sections = groups.map(g => { const rows = golive.items.filter(r => r.group === g); return rows.length ? `<h3>${g === 'Click-test' ? 'Click-test: sign-up to report' : g}</h3><table class="adm-table">${rows.map(row).join('')}</table>` : ''; }).join('');
+  const free = `<div class="adm-card" style="margin:18px 0"><h3>Free live 7x7 check for visitors</h3><p class="muted">Each check costs about $${fs.cost_each} in lookups. One per email, one per network a day, and a daily cap. Page: <code>/free-scan</code>. Today: ${fs.started_today || 0} started, ${fs.finished_today || 0} finished, ${fs.used_today || 0} of ${fs.daily_cap} used.</p><label><input type="checkbox" id="fs-on" ${fs.enabled ? 'checked' : ''}> Open the free check</label> &nbsp; Daily cap <input id="fs-cap" type="number" min="0" max="500" value="${fs.daily_cap}" style="width:80px"> (at most about $${fs.max_cost_today} a day) <button type="button" class="adm-tab" id="fs-save">Save</button></div>`;
+  return `<div class="adm-attn ${golive.ready ? 'ok' : 'bad'}"><b>${golive.ready ? 'Everything required is done.' : golive.open + ' step' + (golive.open === 1 ? '' : 's') + ' still open before going fully live.'}</b> Switching Stripe to live mode is never done from here: it needs Hafiz’s explicit go-ahead.</div>${sections}${free}`;
+ }
+
  function tabs() {
   const t = (id, label) => `<button type="button" class="adm-tab ${tab === id ? 'on' : ''}" data-tab="${id}">${label}</button>`;
-  return `<div class="adm-tabs">${t('overview', 'Overview & customers')}${t('scans', 'Scans')}${t('economics', 'Economics')}${t('aitest', 'AI platform test')}</div>`;
+  return `<div class="adm-tabs">${t('overview', 'Overview & customers')}${t('scans', 'Scans')}${t('economics', 'Economics')}${t('aitest', 'AI platform test')}${t('golive', 'Go-live')}</div>`;
  }
  function attention(d) {
   const k = d.kpis, items = [];
@@ -194,7 +204,7 @@
    ${guard}<p class="adm-note">${esc(d.note)}</p>`;
  }
  let trackData = null;
- const TRACK_LABELS = [['view_landing', 'Visited the homepage'], ['hero_try', 'Used the hero sample box'], ['view_gta', 'Reached Grid-to-Action'], ['click_gta_spot', 'Clicked a grid spot'], ['view_before_after', 'Reached before/after'], ['pick_plan', 'Picked a plan']];
+ const TRACK_LABELS = [['view_landing', 'Visited the homepage'], ['hero_try', 'Used the hero sample box'], ['view_gta', 'Reached Grid-to-Action'], ['click_gta_spot', 'Clicked a grid spot'], ['view_before_after', 'Reached before/after'], ['view_free_scan', 'Opened the free check'], ['free_scan_start', 'Started a free check'], ['free_scan_done', 'Finished a free check'], ['pick_plan', 'Picked a plan']];
  function trackPanel() {
   if (!trackData) return '';
   const days = Object.keys(trackData.days || {}).sort().reverse().slice(0, 7);
@@ -205,7 +215,7 @@
  function draw() {
   if (!data) return;
   const focus = document.activeElement && ['adm-search', 'sf-customer'].includes(document.activeElement.id) ? document.activeElement.id : null;
-  const body = tab === 'scans' ? scansView() : tab === 'aitest' ? aiTestView() : tab === 'economics' ? econView(econ)
+  const body = tab === 'golive' ? goLiveView() : tab === 'scans' ? scansView() : tab === 'aitest' ? aiTestView() : tab === 'economics' ? econView(econ)
    : attention(data) + providerPanel(providers) + cards(data.kpis) + trackPanel() + plansTable(data.plans) + renewalsPanel(data.renewals) + customersTable(data.customers) + `<p class="adm-note">${esc(data.note)}</p>`;
   section.innerHTML = tabs() + body;
   if (focus) { const i = document.getElementById(focus); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
@@ -228,8 +238,10 @@
  section.addEventListener('click', async e => {
   const t = e.target;
   const tabBtn = t.closest('[data-tab]');
-  if (tabBtn) { tab = tabBtn.dataset.tab; openScanData = null; if (tab === 'scans' && !scansData) loadScans(); if (tab === 'economics') { econ = null; loadEcon(); } if (tab === 'aitest') api('admin/llm-live').then(r => { aiTest.live = r; draw(); }, () => {}); draw(); return; }
+  if (tabBtn) { tab = tabBtn.dataset.tab; openScanData = null; if (tab === 'scans' && !scansData) loadScans(); if (tab === 'economics') { econ = null; loadEcon(); } if (tab === 'golive') api('admin/golive').then(r => { golive = r; draw(); }, x => toast(x.message)); if (tab === 'aitest') api('admin/llm-live').then(r => { aiTest.live = r; draw(); }, () => {}); draw(); return; }
   const lv = t.closest && t.closest('[data-llmlive]'); if (lv) { api('admin/llm-live', { platform: lv.dataset.llmlive, live: lv.dataset.on === '1' }).then(r => { aiTest.live = r; draw(); }, x => toast(x.message)); return; }
+  if (t.id === 'fs-save') { api('admin/free-scan', { enabled: document.getElementById('fs-on').checked, daily_cap: Number(document.getElementById('fs-cap').value) }).then(r => { golive = r; draw(); toast('Free check settings saved.'); }, x => toast(x.message)); return; }
+  const gt = t.closest && t.closest('[data-gltick]'); if (gt) { api('admin/golive', { id: gt.dataset.gltick, done: gt.checked }).then(r => { golive = r; draw(); }, x => toast(x.message)); return; }
   if (t.id === 'ai-start') return aiAction('start');
   if (t.id === 'ai-check') return aiAction('check');
   if (t.id === 'ai-locs') return aiAction('locs');

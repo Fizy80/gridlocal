@@ -129,7 +129,7 @@ def live_allowed(who):
         return True
     return not isinstance(who, str) and who['plan'] in PLANS and customer_live_open()
 
-TRACK_EVENTS = ('view_landing', 'view_gta', 'click_gta_spot', 'view_before_after', 'hero_try', 'pick_plan')
+TRACK_EVENTS = ('view_landing', 'view_free_scan', 'view_gta', 'click_gta_spot', 'view_before_after', 'hero_try', 'pick_plan')
 
 
 def is_admin(email):
@@ -912,8 +912,19 @@ class Handler(BaseHTTPRequestHandler):
             import agency
             with connect() as c:
                 return agency.public_report(self, c, path.rsplit('/', 1)[-1])
+        if path == '/api/free-scan/config':
+            import freescan
+            with connect() as c:
+                return freescan.public_config(self, c)
+        m_free = re.fullmatch(r'/api/free-scan/([A-Za-z0-9_-]{10,40})', path)
+        if m_free:
+            import freescan
+            with connect() as c:
+                return freescan.view(self, c, m_free.group(1))
         if path.startswith('/report/'):
             path = '/report.html'
+        if path == '/free-scan':
+            path = '/free-scan.html'
         if path in ('/privacy', '/terms'):
             path += '.html'
         if path.startswith('/r/'):
@@ -1002,6 +1013,15 @@ class Handler(BaseHTTPRequestHandler):
             advance = re.fullmatch(r'/api/scans/([0-9a-f]{32})/advance', path)
             if advance:
                 return self.advance(advance.group(1))
+            m_adv = re.fullmatch(r'/api/free-scan/([A-Za-z0-9_-]{10,40})/advance', path)
+            if m_adv:
+                import freescan
+                return freescan.advance(self, m_adv.group(1))
+            if path == '/api/free-scan/start':
+                import freescan
+                with connect() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    return freescan.start_with(self, c, data)
             if path == '/api/track':
                 # Privacy-friendly landing counts: only an allowlisted event name and today's date are stored. No IP, cookie or identity.
                 ev = data.get('event')
