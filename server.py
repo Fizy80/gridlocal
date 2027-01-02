@@ -129,7 +129,7 @@ def live_allowed(who):
         return True
     return not isinstance(who, str) and who['plan'] in PLANS and customer_live_open()
 
-TRACK_EVENTS = ('view_landing', 'view_free_scan', 'view_gta', 'click_gta_spot', 'view_before_after', 'hero_try', 'pick_plan')
+TRACK_EVENTS = ('view_landing', 'view_free_scan', 'view_review_tools', 'review_link_made', 'view_gta', 'click_gta_spot', 'view_before_after', 'hero_try', 'pick_plan')
 
 
 def is_admin(email):
@@ -905,17 +905,25 @@ class Handler(BaseHTTPRequestHandler):
             secret = os.environ.get('CRON_SECRET', '')
             if secret and not hmac.compare_digest(self.headers.get('Authorization', ''), 'Bearer ' + secret):
                 return self.respond({'error': 'Not allowed.'}, 401)
-            import agency, freescan
+            import agency, freescan, ranktrack
             with connect() as c:
                 try:
                     freescan.followups(self, c)
                 except Exception:
                     pass   # a mail problem must never stop the scheduled scans
+                try:
+                    ranktrack.cron(self, c, 15)
+                except Exception:
+                    pass
                 return agency.cron(self, c)
         if path.startswith('/api/public-report/'):
             import agency
             with connect() as c:
                 return agency.public_report(self, c, path.rsplit('/', 1)[-1])
+        if path == '/api/review-check/config':
+            import freereview
+            with connect() as c:
+                return freereview.public_config(self, c)
         if path == '/api/free-scan/config':
             import freescan
             with connect() as c:
@@ -929,6 +937,8 @@ class Handler(BaseHTTPRequestHandler):
             path = '/report.html'
         if path == '/free-scan':
             path = '/free-scan.html'
+        if path == '/review-tools':
+            path = '/review-tools.html'
         if path in ('/privacy', '/terms'):
             path += '.html'
         if path.startswith('/r/'):
@@ -1026,6 +1036,11 @@ class Handler(BaseHTTPRequestHandler):
                 with connect() as c:
                     c.execute('BEGIN IMMEDIATE')
                     return (freescan.confirm_with if path.endswith('confirm') else freescan.stop)(self, c, data)
+            if path == '/api/review-check':
+                import freereview
+                with connect() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    return freereview.check(self, c, data)
             if path == '/api/free-scan/start':
                 import freescan
                 with connect() as c:

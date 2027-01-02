@@ -155,6 +155,7 @@
  const seen = {};
  const once = ev => { if (!seen[ev]) { seen[ev] = 1; track(ev); } };
  once('view_landing');
+ { const cta = root.querySelector('.lp-hero .lp-cta'); if (cta && !root.querySelector('#lp-review-link')) cta.insertAdjacentHTML('beforeend', '<a id="lp-review-link" class="secondary" href="/review-tools" style="margin-left:10px;align-self:center;font-weight:700">Free Google review link</a>'); }
  fetch('/api/free-scan/config').then(r => r.json()).then(c => { const cta = c && c.enabled && root.querySelector('.lp-hero .lp-cta'); if (cta && !root.querySelector('#lp-free-link')) cta.insertAdjacentHTML('beforeend', '<a id="lp-free-link" class="secondary" href="/free-scan" style="margin-left:10px;align-self:center;font-weight:700">Or try a free live check</a>'); }).catch(() => {});
  if ('IntersectionObserver' in window) { const io = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) { once(en.target.id === 'lp-gta' ? 'view_gta' : 'view_before_after'); io.unobserve(en.target); } }), { threshold: 0.3 }); ['lp-gta', 'lp-ba'].forEach(id => { const n = $(id); if (n) io.observe(n); }); }
  root.addEventListener('submit', e => {

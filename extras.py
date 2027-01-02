@@ -518,6 +518,9 @@ def handle_get(handler, c, account, path):
     if path.startswith('/api/agency/'):
         import agency
         return agency.handle_get(handler, c, account, path)
+    if path == '/api/ranktrack':
+        import ranktrack
+        return ranktrack.overview(handler, c, account, path)
     if path == '/api/platform-status':
         return handler.respond({'platforms': platform_status(handler, c), 'admin': bool(_server(handler).is_admin(account['email']))})
     if path == '/api/usage-limit':
@@ -626,6 +629,12 @@ def handle_post(handler, c, account, aid, path, data):
     if path.startswith('/api/agency/'):
         import agency
         return agency.handle_post(handler, c, account, aid, path, data)
+    if path in ('/api/ranktrack/save', '/api/ranktrack/run'):
+        import ranktrack
+        try:
+            return (ranktrack.save if path.endswith('save') else ranktrack.run_now)(handler, c, account, data or {})
+        except ValueError as ex:
+            return handler.respond({'error': str(ex)}, 400)
     m = re.match(r'^/api/scans/([0-9a-f]{32})/retry$', path)
     if m:
         return retry_failed_points(handler, c, account, aid, m.group(1))

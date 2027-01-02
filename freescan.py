@@ -47,7 +47,9 @@ def _put(c, key, value):
 def config(c):
     cfg = _get(c, 'freescan:config') or {}
     cap = cfg.get('daily_cap')
-    return {'enabled': bool(cfg.get('enabled')), 'daily_cap': cap if isinstance(cap, int) and 0 <= cap <= 500 else DEFAULT_CAP}
+    rcap = cfg.get('review_cap')
+    return {'enabled': bool(cfg.get('enabled')), 'daily_cap': cap if isinstance(cap, int) and 0 <= cap <= 500 else DEFAULT_CAP,
+            'review_enabled': bool(cfg.get('review_enabled')), 'review_cap': rcap if isinstance(rcap, int) and 0 <= rcap <= 1000 else 50}
 
 
 def _today():
@@ -295,7 +297,8 @@ def admin_state(c):
     def n(ev):
         row = c.execute('SELECT results FROM serp_cache WHERE key=?', (prefix + ev,)).fetchone()
         return int(row['results']) if row else 0
-    return {**cfg, 'used_today': used_today(c), 'started_today': n('free_scan_start'), 'finished_today': n('free_scan_done'),
+    row = c.execute('SELECT results FROM serp_cache WHERE key=?', ('revday:' + _today(),)).fetchone()
+    return {**cfg, 'review_used_today': int(row['results']) if row else 0, 'used_today': used_today(c), 'started_today': n('free_scan_start'), 'finished_today': n('free_scan_done'),
             'cost_each': 0.098, 'max_cost_today': round(cfg['daily_cap'] * 0.098, 2)}
 
 
@@ -308,6 +311,13 @@ def set_config(c, data):
         if not isinstance(cap, int) or isinstance(cap, bool) or not 0 <= cap <= 500:
             raise ValueError('The daily cap is a whole number from 0 to 500.')
         cur['daily_cap'] = cap
+    if 'review_enabled' in data:
+        cur['review_enabled'] = bool(data['review_enabled'])
+    if 'review_cap' in data:
+        rc = data['review_cap']
+        if not isinstance(rc, int) or isinstance(rc, bool) or not 0 <= rc <= 1000:
+            raise ValueError('The review check cap is a whole number from 0 to 1000.')
+        cur['review_cap'] = rc
     _put(c, 'freescan:config', cur)
     c.commit()
     return admin_state(c)
